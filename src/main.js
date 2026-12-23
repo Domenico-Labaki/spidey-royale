@@ -1105,7 +1105,10 @@ function hud(now) {
       : ''
   $('damage').style.opacity = a.hit > 0 ? 0.85 : 0
   $('district').textContent =
-    district(a.x, a.z) + '   [ ' + promptFor('M', 'View') + ' ]'
+    district(a.x, a.z) +
+    (primary.matches && !usingPad
+      ? ''
+      : '   [ ' + promptFor('M', 'View') + ' ]')
   if (now > toastEnd) $('toast').textContent = ''
   const touch = primary.matches && !usingPad
   const hint = $('hint')

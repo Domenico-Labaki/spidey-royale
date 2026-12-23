@@ -1,7 +1,8 @@
 import { createServer } from 'node:http'
 import { randomInt } from 'node:crypto'
 import { WebSocketServer } from 'ws'
-import { Arena } from '../src/sim.js'
+import { releaseCrew, Arena } from '../src/sim.js'
+import { jobState } from '../src/discovery.js'
 import { encode } from '../src/wire.js'
 import { record, leaders } from './records.js'
 
@@ -135,8 +136,8 @@ export function createHost({
       if (++count > 60) return stop('Too many messages')
       if (binary) {
         if (!c || !r.game || buf.length !== 6) return
-        c.input.mask = buf.readUInt16LE(0) & 8191
-        c.input.tap |= buf.readUInt16LE(2) & 8191
+        c.input.mask = buf.readUInt16LE(0) & 16383
+        c.input.tap |= buf.readUInt16LE(2) & 16383
         c.input.yaw = Math.max(
           -Math.PI,
           Math.min(Math.PI, buf.readInt16LE(4) / 1000),
@@ -228,7 +229,7 @@ export function createHost({
       const g = r.game
       if (g && !g.done && g.actors[c.id].hp) {
         g.actors[c.id].hp = 0
-        for (const b of g.actors) if (b.owner === c.id) b.owner = -1
+        releaseCrew(g.actors, c.id)
         // Leaving a live match forfeits this slot. A disconnect alone must
         // never credit the remaining player with a leaderboard victory.
         r.roster[c.id].quit = true
@@ -261,12 +262,15 @@ export function createHost({
         if (time - c.last > 750) c.input.mask = c.input.tap = 0
         inputs[c.id] = c.input
       }
+      const version = g.jobs.version
       g.step(inputs)
+      if (g.jobs.version !== version) broadcast(r, jobState(g))
       for (const c of r.clients) {
         c.input.tap = 0
         if (g.tick % 3 === 0 || g.done) send(c.ws, encode(g, c.id, c.prev))
         const events = g.events.filter(
           (e) =>
+            e.type === 'flare' ||
             e.a === c.id ||
             e.b === c.id ||
             (e.type === 'ko' && !g.actors[e.b].hench),

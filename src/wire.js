@@ -18,7 +18,7 @@ export function encode(arena, id, last = new Map()) {
   for (const a of arena.actors) {
     const prev = last.get(a.id)
     const info =
-      (a.owner + 1) |
+      (a.downBy >= 0 ? 128 | (a.downBy + 1) : a.owner + 1) |
       (a.gliding ? 16 : 0) |
       (a.flame ? 32 : 0) |
       (a.trip ? 64 : 0)
@@ -33,15 +33,18 @@ export function encode(arena, id, last = new Map()) {
       !full &&
       a.id !== id &&
       prev.hp === a.hp &&
-      prev.owner === a.owner
+      prev.info === info
     ) {
       const d = dist(a, me)
-      if (!a.hp || arena.tick % (d > 120 ? 15 : d > 48 ? 6 : 3) !== 0) continue
+      if (
+        (!a.hp && a.downBy < 0) ||
+        arena.tick % (d > 120 ? 15 : d > 48 ? 6 : 3) !== 0
+      )
+        continue
       if (
         !a.action &&
         !a.rope &&
         flags === prev.flags &&
-        info === prev.info &&
         q(a.x) === prev.x &&
         q(a.y) === prev.y &&
         q(a.z) === prev.z &&
@@ -57,7 +60,6 @@ export function encode(arena, id, last = new Map()) {
       z: q(a.z),
       yaw: q(a.yaw, 20),
       hp: a.hp,
-      owner: a.owner,
     })
     byte(a.id)
     byte(a.hp)
@@ -108,7 +110,8 @@ export function decode(buf, arena, id) {
     const a = arena.actors[byte()]
     a.hp = byte()
     const info = byte()
-    a.owner = (info & 15) - 1
+    a.owner = info & 128 ? -1 : (info & 15) - 1
+    a.downBy = info & 128 ? (info & 15) - 1 : -1
     a.gliding = !!(info & 16)
     a.flame = !!(info & 32)
     a.onFerry = !!(info & 64)

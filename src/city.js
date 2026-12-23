@@ -107,7 +107,7 @@ export function city(scene){
  for(const b of blocks){
   const {x,z,h,w,d:l,style:k,landmark}=b
   if(b.statue||b.torch||b===start)continue
- 
+
   if(h>54&&!clearRoofs.has(b)){
     add(x,h+4.5,z,.11,9,.11,0x24142a)
     add(x,h+9,z,.24,.26,.24,0xff673f,trim)

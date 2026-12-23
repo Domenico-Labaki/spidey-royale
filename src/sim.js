@@ -11,6 +11,15 @@ import {
   clear,
   clamp,
 } from './island.js'
+import {
+  createCityEvents,
+  visit,
+  trigger,
+  intercept,
+  absorb,
+  marks,
+  tracked,
+} from './discovery.js'
 import { heroes, fighterMove } from './fighters.js'
 const { sin, cos, hypot, abs, min, max, atan2, round } = Math
 export const dt = 1 / 30,
@@ -22,6 +31,26 @@ export const friendly = (a, b) =>
   a.id === b.owner ||
   a.owner === b.id ||
   (a.owner >= 0 && a.owner === b.owner)
+export function canRecruit(p, q) {
+  return (
+    q.hench &&
+    !q.hp &&
+    q.downBy === p.id &&
+    p.hp &&
+    !p.bot &&
+    dist(q, p) < 15 &&
+    clear(p, { ...q, y: q.y + 1 })
+  )
+}
+export function releaseCrew(actors, id) {
+  for (const a of actors) {
+    if (a.owner === id) {
+      a.owner = -1
+      a.brain = 0
+    }
+    if (a.downBy === id) a.downBy = -1
+  }
+}
 export function actor(id, name, k, b, bot = false, hench = false) {
   return {
     id,
@@ -30,6 +59,13 @@ export function actor(id, name, k, b, bot = false, hench = false) {
     bot,
     hench,
     owner: -1,
+    downBy: -1,
+    gate: 0,
+    lane: 0,
+    item: 0,
+    boost: 0,
+    until: 0,
+    uses: 0,
     x: b.x,
     y: b.h,
     z: b.z,
@@ -137,13 +173,15 @@ export class Arena {
           }
         this.actors.push(a)
       }
+    this.jobs = createCityEvents(this, seed)
+    this.tracking = 'race'
   }
   event(type, a, b = a, value = 0, label = '') {
     this.events.push({ type, a: a.id, b: b.id, value, label })
   }
   hurt(p, q, amount) {
     if (!q.hp || (q.inv > 0 && p !== q)) return
-    const hit = min(q.hp, amount)
+    const hit = min(q.hp, absorb(this, p, q, amount))
     q.hp -= hit
     q.hit = 0.14
     const credit = p.owner >= 0 ? this.actors[p.owner] : p
@@ -160,7 +198,24 @@ export class Arena {
         credit.hp = min(credit.hench ? 42 : heroes[credit.k].hp, credit.hp + 16)
         credit.energy = min(100, credit.energy + 25)
       }
-      for (const a of this.actors) if (a.owner === q.id) a.owner = -1
+      if (q.hench) {
+        q.owner = -1
+        q.downBy = p !== q && !p.hench && !p.bot && p.hp ? p.id : -1
+        q.combo = ''
+        q.vx =
+          q.vy =
+          q.vz =
+          q.action =
+          q.hit =
+          q.anim =
+          q.stun =
+          q.lock =
+          q.held =
+          q.buffer =
+          q.delay =
+            0
+      }
+      releaseCrew(this.actors, q.id)
       this.event('ko', credit, q)
     }
   }
@@ -212,7 +267,10 @@ export class Arena {
       p.inv = p.k === 1 ? 1.45 : 0.54
       this.event('power', p, p, 0, hero.skill)
     }
-    if (!targets.length) return
+    if (!targets.length) {
+      intercept(this, p, bomb ? 42 : range)
+      return
+    }
     p.rope = null
     const first = targets[0]
     p.yaw = angle(p, first)
@@ -327,12 +385,25 @@ export class Arena {
         p.ground = false
       }
     }
+    if (!p.hench && p.item && (!q || dist(p, q) < 40 || p.item === 1))
+      trigger(this, p)
+    if (!p.hench && !p.item && !p.boost && (!q || dist(p, q) > 55)) {
+      if (p.brain === 5 || !p.goal || this.tick % 15 === p.id) {
+        const options = marks(this, p).filter(
+          (m) => m.kind !== 'fort' || !m.left,
+        )
+        const aim = tracked(this, p, options)
+        p.goal =
+          options.find((m) => m.kind === 'cache' && dist(p, m) < 26) || aim
+      }
+      if (p.goal && dist(p, p.goal) < 180) q = p.goal
+    }
     if (!q && p.hench) return { mask: 0, yaw: p.yaw }
     const danger = hypot(p.x - r.x, p.z - r.z) > r.r - 12
     if (danger || !q) q = { ...r, y: 0 }
     const d = dist(p, q),
       yaw = angle(p, q),
-      attack = q.hp && q !== owner
+      attack = (q.hp && q !== owner) || (q.kind === 'drone' && !q.dropped)
     let mask = d > (q === owner ? 6 : 2.2) ? 1 : 0
     const tick = this.tick + p.id * 11
     const horizontal = hypot(q.x - p.x, q.z - p.z)
@@ -387,10 +458,33 @@ export class Arena {
         z: -575 * (1 - f) ** 3 + this.finish.z * f,
         r: 2570 * (1 - f) ** 2.45 + 4,
       }
+    for (const p of this.actors) {
+      if (p.boost && (p.until <= this.tick || !p.hp)) {
+        p.boost = p.uses = 0
+        this.jobs.version++
+      }
+    }
     // Resolve defensive inputs together before resolving incoming strikes, regardless of join order.
     const orders = this.actors.map((p) => {
-      if (!p.hp) return null
+      if (!p.hp) {
+        if (p.downBy >= 0) {
+          const landing = floor(p.x, p.z, 0.43)
+          p.vy -= 32 * dt
+          p.y = max(landing, p.y + p.vy * dt)
+          if (p.y === landing) {
+            p.vy = 0
+            p.ground = true
+          }
+        }
+        return null
+      }
       const order = p.bot ? this.ai(p) : inputs[p.id] || { mask: 0, yaw: p.yaw }
+      if (
+        !p.trip &&
+        !p.stun &&
+        ((order.mask & ~p.held) | (order.tap || 0)) & 8192
+      )
+        trigger(this, p)
       if (
         !p.trip &&
         !p.stun &&
@@ -402,7 +496,7 @@ export class Arena {
       return order
     })
     for (const p of this.actors) {
-      if (!p.hp) continue
+      if (!p.hp || !orders[p.id]) continue
       const input = orders[p.id]
       const tap = (input.mask & ~p.held) | (input.tap || 0)
       if (!p.stun && !p.trip) {
@@ -415,18 +509,13 @@ export class Arena {
             p.rope = null
             this.event('ferry', p, p, p.trip)
           } else {
-            const crew = this.actors.filter((a) => a.hp && a.owner === p.id)
             const free = this.actors
-              .filter(
-                (a) =>
-                  a.hench &&
-                  a.hp &&
-                  a.owner < 0 &&
-                  dist(a, p) < 15 &&
-                  clear(p, { ...a, y: a.y + 1 }),
-              )
+              .filter((a) => canRecruit(p, a))
               .sort((a, b) => dist(a, p) - dist(b, p))[0]
-            if (free && crew.length < 3) {
+            if (free) {
+              free.hp = 42
+              free.downBy = -1
+              free.target = -1
               free.owner = p.id
               free.brain = 0
               free.inv = 0.45
@@ -453,6 +542,7 @@ export class Arena {
         }
       }
       integrate(p, input)
+      visit(this, p)
       if (!p.flame && dist(p, torch) < 5) {
         p.flame = true
         p.energy = 100
@@ -535,7 +625,8 @@ export function integrate(p, input) {
     dir = max(1, hypot(side, gas)),
     dx = (s * gas + c * side) / dir,
     dz = (-c * gas + s * side) / dir
-  const speed = heroes[p.k].speed * (p.hench ? 0.72 : 1)
+  const rush = p.boost === 1 ? 1.15 : 1
+  const speed = heroes[p.k].speed * (p.hench ? 0.72 : rush)
   if (p.ground || p.wall) p.air = 1
   if (tap & 32 && p.air && !p.lock) {
     p.rope = null
@@ -551,8 +642,8 @@ export function integrate(p, input) {
     p.vy = p.ground
       ? 19
       : p.vy * 0.91 + (mask & 4096 ? -1.1 : p.y > 165 ? 0.22 : 1.32)
-    p.vx += (s * 47 + dx * 16 - p.vx) * 0.11
-    p.vz += (-c * 47 + dz * 16 - p.vz) * 0.11
+    p.vx += ((s * 47 + dx * 16) * rush - p.vx) * 0.11
+    p.vz += ((-c * 47 + dz * 16) * rush - p.vz) * 0.11
     p.air = 1
   } else if (mask & 16 && !p.stun && !p.lock) {
     if (!p.rope && (!p.castDelay || tap & 16)) {
@@ -564,8 +655,8 @@ export function integrate(p, input) {
         // Convert dive momentum into forward speed at the bottom of a catch.
         const launch = 9 + clamp(-p.vy * 0.34, 0, 19)
         p.vy = p.ground ? 20 : max(-15, p.vy * 0.74)
-        p.vx += s * launch
-        p.vz -= c * launch
+        p.vx += s * launch * rush
+        p.vz -= c * launch * rush
       } else {
         p.castDelay = 0.12
         if (p.ground || p.wall) {
@@ -589,8 +680,8 @@ export function integrate(p, input) {
     const len = dist(r, p) || 1
     const pull = 26 + max(0, len - r.len) * 35
     r.len = max(7, r.len - dt * (mask & 4096 ? 0 : gas < 0 ? 2 : 8))
-    p.vx += (((r.x - p.x) / len) * pull + s * 16 + dx * 28) * dt
-    p.vz += (((r.z - p.z) / len) * pull - c * 16 + dz * 28) * dt
+    p.vx += (((r.x - p.x) / len) * pull + (s * 16 + dx * 28) * rush) * dt
+    p.vz += (((r.z - p.z) / len) * pull + (-c * 16 + dz * 28) * rush) * dt
     p.vy += (((r.y - p.y) / len) * pull + 6) * dt
     const crossed = (r.x - p.x) * s - (r.z - p.z) * c < -9 || p.y > r.y - 1
     const cut = r.age > 0.15 && round(r.age / dt) % 4 === 0 && !clear(p, r)
@@ -607,7 +698,7 @@ export function integrate(p, input) {
     p.vz += (dz * cap * speed - p.vz) * dt * force
   }
   p.vy = clamp(p.vy - (mask & 4096 ? 86 : 28) * dt, -62, 52)
-  const factor = min(1, 62 / max(1, hypot(p.vx, p.vz)))
+  const factor = min(1, (62 * rush) / max(1, hypot(p.vx, p.vz)))
   p.vx *= factor
   p.vz *= factor
   let x = p.x + p.vx * dt,

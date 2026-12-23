@@ -1,3 +1,4 @@
+import { equipArmor } from './goblinArmor.js'
 // All sculpt coordinates are in millimetres, in local anatomical space.
 // Lofted shells and curved overlapping armor panels share a small group
 // of vertex-tinted materials, batched once and instanced across fighters.
@@ -36,7 +37,10 @@ function section(detail) {
   function add(g, col, m = 0) {
     g.deleteAttribute('uv')
     if (!g.attributes.normal) g.computeVertexNormals()
-    if (!g.index) g.setIndex(Array.from({ length: g.attributes.position.count }, (_, i) => i))
+    if (!g.index)
+      g.setIndex(
+        Array.from({ length: g.attributes.position.count }, (_, i) => i),
+      )
     if (!g.attributes.color) {
       const c = new T.Color(col),
         arr = new Float32Array(g.attributes.position.count * 3)
@@ -104,7 +108,8 @@ function section(detail) {
     const group = new T.Group()
     group.scale.setScalar(0.001)
     for (let i = 0; i < parts.length; i++)
-      if (parts[i].length) group.add(new T.Mesh(mergeGeometries(parts[i]), metals[i]))
+      if (parts[i].length)
+        group.add(new T.Mesh(mergeGeometries(parts[i]), metals[i]))
     return group
   }
   return { fabric, add, seam, panel, finish }
@@ -141,11 +146,19 @@ function helmet(detail) {
     const a = profile[i - 1],
       b = profile[i],
       t = clamp((y - a[0]) / (b[0] - a[0]))
-    return [a[1] + (b[1] - a[1]) * t, a[2] + (b[2] - a[2]) * t, a[3] + (b[3] - a[3]) * t]
+    return [
+      a[1] + (b[1] - a[1]) * t,
+      a[2] + (b[2] - a[2]) * t,
+      a[3] + (b[3] - a[3]) * t,
+    ]
   }
   function pt(x, y, d = 0) {
     const [w, f, b] = row(y)
-    return [x, y, (f + b) / 2 + ((f - b) / 2) * sqrt(max(0, 1 - (x / w) ** 2)) + d]
+    return [
+      x,
+      y,
+      (f + b) / 2 + ((f - b) / 2) * sqrt(max(0, 1 - (x / w) ** 2)) + d,
+    ]
   }
   fabric(
     detail ? 72 : 36,
@@ -162,7 +175,9 @@ function helmet(detail) {
       ]
     },
     (u, v) =>
-      new T.Color(leaf).multiplyScalar(0.55 + 0.36 * cos(2 * PI * u) + 0.075 * cos(14 * PI * u)),
+      new T.Color(leaf).multiplyScalar(
+        0.55 + 0.36 * cos(2 * PI * u) + 0.075 * cos(14 * PI * u),
+      ),
   )
   const snarl = (u) => [u * 57, -40 + 21 * pow(u, 1.8), -81 + 54 * pow(u, 2.6)]
   for (const s of [-1, 1]) {
@@ -186,21 +201,35 @@ function helmet(detail) {
       const x = 8 + 66 * u + pad * (u - 0.5) * 2
       const mid = 14 + 32 * u - 2 * sin(PI * u)
       const span = (15.7 + pad) * pow(max(0.00001, sin(PI * u)), 0.62)
-      return f(x, mid + span * (2 * v - 1), pad > 0 ? 5 : 7 + 10 * sin(PI * u) * sin(PI * v))
+      return f(
+        x,
+        mid + span * (2 * v - 1),
+        pad > 0 ? 5 : 7 + 10 * sin(PI * u) * sin(PI * v),
+      )
     }
-    fabric(detail ? 28 : 12, detail ? 12 : 6, (u, v) => lid(7, u, v), 0x061813, 1)
+    fabric(
+      detail ? 28 : 12,
+      detail ? 12 : 6,
+      (u, v) => lid(7, u, v),
+      0x061813,
+      1,
+    )
     fabric(
       detail ? 28 : 12,
       detail ? 12 : 6,
       (u, v) => lid(0, u, v),
       (u, v) => {
         const core = sin(PI * u) * sin(PI * v)
-        return new T.Color(0xca4a00).lerp(new T.Color(0xffea54), core * 0.85 + v * 0.15)
+        return new T.Color(0xca4a00).lerp(
+          new T.Color(0xffea54),
+          core * 0.85 + v * 0.15,
+        )
       },
       2,
     )
     if (detail) {
-      const curve = (v) => Array.from({ length: 18 }, (_, i) => lid(0, i / 17, v))
+      const curve = (v) =>
+        Array.from({ length: 18 }, (_, i) => lid(0, i / 17, v))
       seam(curve(0.96), 1.1, 0xffc657, 2)
       seam(curve(0.09), 0.87, 0xf68a00, 2)
       seam(curve(0.78).slice(4, 11), 1.1, 0xffffc7, 2)
@@ -596,12 +625,17 @@ function helmet(detail) {
       for (let j = 0; j < 6; j++) {
         const [x, top, bottom] = snarl((j + 0.5) / 6)
         const y = upper ? top : bottom,
-          len = (top - bottom) * ((upper ? 0.39 : 0.27) + (j === 3 || j === 4 ? 0.19 : 0.02))
+          len =
+            (top - bottom) *
+            ((upper ? 0.39 : 0.27) + (j === 3 || j === 4 ? 0.19 : 0.02))
         const t = upper ? -1 : 1
         panel(
           [
             [f(x - 4, y, 11), f(x + 4, y + 1, 11)],
-            [f(x - 3, y + t * len * 0.35, 13), f(x + 3, y + t * len * 0.35, 13)],
+            [
+              f(x - 3, y + t * len * 0.35, 13),
+              f(x + 3, y + t * len * 0.35, 13),
+            ],
             [f(x - 1, y + t * len, 12), f(x - 0.9, y + t * len, 12)],
           ],
           0xd0ddba,
@@ -617,7 +651,8 @@ function bomb(detail) {
   const { fabric, seam, finish } = section(detail)
   // A recessed equatorial pressure seam and eight individually ribbed vanes.
   const shell = (a, y, extra = 0) => {
-    const r = (69 + 4 * cos(8 * a)) * sqrt(max(0.0001, 1 - (y / 66) ** 2)) + extra
+    const r =
+      (69 + 4 * cos(8 * a)) * sqrt(max(0.0001, 1 - (y / 66) ** 2)) + extra
     return [r * sin(a), y, r * cos(a)]
   }
   fabric(
@@ -663,15 +698,30 @@ function bomb(detail) {
   fabric(
     24,
     4,
-    (u, v) => [24 * v * cos(2 * PI * u), 66 + 4 * (1 - v), 24 * v * sin(2 * PI * u)],
+    (u, v) => [
+      24 * v * cos(2 * PI * u),
+      66 + 4 * (1 - v),
+      24 * v * sin(2 * PI * u),
+    ],
     0x9afe2f,
     2,
     true,
   )
   for (let i = 0; i < 4; i++) {
     const a = (i * PI) / 2
-    fabric(16, 6, (u, v) => shell(a + (u - 0.5) * 0.77, 20 * (v - 0.5), 6), carbon)
-    fabric(16, 4, (u, v) => shell(a + (u - 0.5) * 0.63, 8 * (v - 0.5), 7), 0x84ff3c, 2)
+    fabric(
+      16,
+      6,
+      (u, v) => shell(a + (u - 0.5) * 0.77, 20 * (v - 0.5), 6),
+      carbon,
+    )
+    fabric(
+      16,
+      4,
+      (u, v) => shell(a + (u - 0.5) * 0.63, 8 * (v - 0.5), 7),
+      0x84ff3c,
+      2,
+    )
   }
   return finish()
 }
@@ -740,16 +790,25 @@ function board(detail) {
     ]
     // The top and underside have separate cambers and a serrated trailing edge.
     function surface(u, v) {
-      const idx = min(outlines.length - 2, Math.floor(u * (outlines.length - 1)))
+      const idx = min(
+        outlines.length - 2,
+        Math.floor(u * (outlines.length - 1)),
+      )
       const row = outlines[idx],
         next = outlines[idx + 1]
       const [x, y, front, rear, w] = row.map(
         (x, i) => x + (next[i] - x) * (u * (outlines.length - 1) - idx),
       )
-      return [s * x, y + w * (0.36 * sin(PI * v) - 0.05), front * (1 - v) + rear * v]
+      return [
+        s * x,
+        y + w * (0.36 * sin(PI * v) - 0.05),
+        front * (1 - v) + rear * v,
+      ]
     }
     fabric(30, detail ? 10 : 6, surface, (u, v) =>
-      new T.Color(v < 0.4 ? 0xa5a5cb : 0x645192).multiplyScalar(0.63 + 0.27 * sin(14 * u)),
+      new T.Color(v < 0.4 ? 0xa5a5cb : 0x645192).multiplyScalar(
+        0.63 + 0.27 * sin(14 * u),
+      ),
     )
     fabric(
       30,
@@ -798,8 +857,8 @@ function board(detail) {
       }
     // Foot bindings and engraved anti-skid treads.
     nacelle(
-      s * 267,
-      -6,
+      s * 418,
+      20,
       [
         [-234, 0, 0],
         [-204, 85, 39],
@@ -811,9 +870,9 @@ function board(detail) {
     for (let j = 0; j < (detail ? 9 : 4); j++)
       strip(
         [
-          [194, 29, 141 - j * 38],
-          [274, 36, 139 - j * 38],
-          [343, 25, 121 - j * 38],
+          [348, 47, 141 - j * 38],
+          [418, 59, 139 - j * 38],
+          [491, 45, 121 - j * 38],
         ],
         4.5,
         alloy,
@@ -899,15 +958,20 @@ function board(detail) {
     )
     strip(
       [
-        [421, 46, 108],
-        [427, 71, -26],
-        [427, 157, -267],
-        [421, 26, -165],
+        [421, 46, -137],
+        [427, 73, -221],
+        [427, 157, -398],
+        [421, 26, -282],
       ],
       8.5,
       alloy,
     )
-    fabric(8, 3, (u, v) => [s * (419 + u * 7), 37 + v * 111 * u, 76 - 237 * u - 101 * v], amethyst)
+    fabric(
+      8,
+      3,
+      (u, v) => [s * (419 + u * 7), 37 + v * 111 * u, -141 - 161 * u - 101 * v],
+      amethyst,
+    )
     strip(
       [
         [922, 73, -45],
@@ -958,6 +1022,7 @@ function plumes(detail) {
   }
   const mesh = finish()
   const m = (mesh.children[0].material = metals[2].clone())
+  m.opacity = 0.8
   m.transparent = true
   m.blending = T.AdditiveBlending
   m.depthWrite = false
@@ -966,13 +1031,19 @@ function plumes(detail) {
 }
 function assets(detail) {
   if (!shared.has(!!detail))
-    shared.set(!!detail, [helmet(detail), bomb(detail), board(detail), plumes(detail)])
+    shared.set(!!detail, [
+      helmet(detail),
+      bomb(detail),
+      board(detail),
+      plumes(detail),
+    ])
   return shared.get(!!detail).map((item) => item.clone())
 }
 export function equipGoblin(bones, root, detail) {
+  equipArmor(bones, detail)
   const [mask, pumpkin, deck, exhaust] = assets(detail)
   bones.head.add(mask)
-  pumpkin.position.set(0.036, -0.097, 0.09)
+  pumpkin.position.set(0.003, -0.131, 0.118)
   bones.hand_l.add(pumpkin)
   const mount = new T.Group()
   mount.add(deck, exhaust)
@@ -980,10 +1051,24 @@ export function equipGoblin(bones, root, detail) {
   return (p, t, menu) => {
     mount.visible = menu || !!p.gliding || (!p.ground && !p.wall)
     if (mount.visible) {
-      mount.position.y = -0.04 + 0.007 * sin(4 * t)
-      mount.rotation.set(menu ? 0.135 : -0.035 * sin(3 * t), 0, 0.028 * sin(t * 3.2))
+      // Keep the deck under the feet as the pelvis breathes and banks.
+      const rise = bones.pelvis.position.y - 0.939
+      mount.position.set(
+        menu ? -0.071 : 0,
+        (menu ? -0.012 : 0.002) + rise,
+        menu ? 0.211 : 0.245,
+      )
+      mount.rotation.set(
+        menu ? 0.092 : 0.04 - 0.022 * sin(t * 3),
+        menu ? -0.34 : 0,
+        0.012 * sin(t * 3.2),
+      )
       exhaust.scale.z =
-        0.001 * (0.85 + 0.17 * sin(41 * t) + 0.08 * sin(83 * t) + (p.gliding ? 0.86 : 0))
+        0.001 *
+        (0.85 +
+          0.17 * sin(41 * t) +
+          0.08 * sin(83 * t) +
+          (p.gliding ? 0.86 : 0))
     }
     pumpkin.rotation.set(0.55, t * 1.1, -0.27)
   }

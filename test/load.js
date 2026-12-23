@@ -71,7 +71,7 @@ function join(code) {
       }
     }
     if (m.type === 'end') report(game.t)
-    if (m.type === 'events') bytes += data.length + 4
+    if (m.type === 'events' || m.type === 'jobs') bytes += data.length + 4
     if (m.type === 'start') {
       id = m.id
       game = new Arena(m.users, 'royale', m.seed, m.fill)

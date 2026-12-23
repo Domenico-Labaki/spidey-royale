@@ -90,7 +90,7 @@ export function statue(scene){
  g.fillStyle=grad;g.fillRect(0,0,128,128)
  const glow=new T.Sprite(new T.SpriteMaterial({map:new T.CanvasTexture(haloCanvas),blending:T.AdditiveBlending,depthWrite:false,transparent:true}))
  glow.position.set(-5,51,0);body.add(glow)
- 
+
  const pads=[battery,liberty,torch].map(p=>{
   const m=new T.Mesh(new T.TorusGeometry(p===torch?2:5,.18,7,60),new T.MeshBasicMaterial({color:0xffd644}))
   m.position.set(p.x,p.y+.38,p.z);m.rotation.x=Math.PI/2;scene.add(m);return m

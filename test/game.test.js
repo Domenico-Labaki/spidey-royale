@@ -37,6 +37,9 @@ test('tether, build speed and release', () => {
 test('bandits can join a human without becoming win contenders', () => {
   const g = new Arena(players, 'royale', 4, false)
   g.step([{ mask: 512, yaw: 0 }])
+  assert.equal(g.actors[2].owner, -1)
+  g.hurt(g.actors[0], g.actors[2], 42)
+  g.step([{ mask: 0, tap: 512, yaw: 0 }])
   assert.equal(g.actors[2].owner, 0)
   g.actors[1].hp = 0
   g.step()
@@ -69,6 +72,7 @@ test('every player can recruit at spawn in a 10-player room', () => {
     k: i % 4,
   }))
   const g = new Arena(roster, 'royale', 99, false)
+  for (let i = 0; i < 10; i++) g.hurt(g.actors[i], g.actors[i + 10], 42)
   g.step(roster.map((_, i) => ({ mask: 512, yaw: g.actors[i].yaw })))
   for (const p of g.actors.slice(0, 10))
     assert.ok(g.actors.some((a) => a.hench && a.owner === p.id))
@@ -178,4 +182,47 @@ test('each advertised sequence lands every strike in an uninterrupted aerial due
       }
       assert.equal(a.combo, seq)
     }
+})
+
+test('a personal KO reserves the recruit, including across the network, without a crew cap', () => {
+  const g = new Arena(players, 'royale', 12, false),
+    other = new Arena(players, 'royale', 12, false),
+    last = new Map()
+  const [me, rival, first] = g.actors
+  const use = { mask: 0, tap: 512, yaw: 0 }
+  const near = { x: me.x, y: me.y, z: me.z }
+  Object.assign(rival, near)
+  g.hurt(me, first, 41)
+  g.step([use, use])
+  assert.equal(first.owner, -1)
+  g.hurt(me, first, 1)
+  g.step([null, use])
+  decode(encode(g, 1, last), other, 1)
+  assert.equal(other.actors[2].downBy, 0)
+  assert.equal(first.owner, -1)
+  for (const b of g.actors.slice(2)) {
+    Object.assign(b, near)
+    if (b.hp) g.hurt(me, b, 99)
+    g.step([use])
+    assert.equal(b.owner, 0)
+    assert.equal(b.hp, 42)
+    assert.equal(b.downBy, -1)
+  }
+  decode(encode(g, 1, last), other, 1)
+  assert.equal(other.actors.filter((b) => b.owner === 0).length, 15)
+  g.hurt(rival, me, 200)
+  assert.ok(!g.actors.some((b) => b.owner === 0 || b.downBy === 0))
+})
+test('crew and ring KOs never earn a bandit and eliminated henchmen cannot fight', () => {
+  const g = new Arena(players, 'royale', 22, false)
+  const [me, , crew, enemy, neutral] = g.actors
+  crew.owner = me.id
+  g.hurt(crew, enemy, 99)
+  g.hurt(neutral, neutral, 99)
+  g.step([{ mask: 512, yaw: 0 }])
+  for (const q of [enemy, neutral]) {
+    assert.equal(q.hp, 0)
+    assert.equal(q.downBy, -1)
+    assert.equal(q.owner, -1)
+  }
 })

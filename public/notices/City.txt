@@ -9,4 +9,10 @@ https://data.cityofnewyork.us/d/gthc-hcne
 Parks Properties
 https://data.cityofnewyork.us/d/enfh-gkve
 
+Inland water bodies (Planimetric Hydrography)
+https://data.cityofnewyork.us/d/pjs3-c3z5
+
+2020 Neighborhood Tabulation Areas (approximate district names)
+https://data.cityofnewyork.us/d/9nt8-h7nd
+
 The City of New York does not sponsor this project. Geometry is simplified for gameplay. This map is unsuitable for navigation.

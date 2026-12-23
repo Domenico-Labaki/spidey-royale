@@ -3,7 +3,7 @@ import { randomInt } from 'node:crypto'
 import { WebSocketServer } from 'ws'
 import { releaseCrew, Arena } from '../src/sim.js'
 import { jobState } from '../src/discovery.js'
-import { encode } from '../src/wire.js'
+import { encode, protocol } from '../src/wire.js'
 import { record, leaders } from './records.js'
 
 const alphabet = 'ABCDEFGHJKLMNPQRSTUVWXYZ23456789'
@@ -40,6 +40,7 @@ export function createHost({
       res.end(
         JSON.stringify({
           ok: true,
+          protocol,
           rooms: rooms.size,
           database: !!process.env.DATABASE_URL,
           bytesSinceBoot: bytes,
@@ -136,8 +137,8 @@ export function createHost({
       if (++count > 60) return stop('Too many messages')
       if (binary) {
         if (!c || !r.game || buf.length !== 6) return
-        c.input.mask = buf.readUInt16LE(0) & 16383
-        c.input.tap |= buf.readUInt16LE(2) & 16383
+        c.input.mask = buf.readUInt16LE(0)
+        c.input.tap |= buf.readUInt16LE(2)
         c.input.yaw = Math.max(
           -Math.PI,
           Math.min(Math.PI, buf.readInt16LE(4) / 1000),
@@ -170,6 +171,10 @@ export function createHost({
         !guestId.test(m.guest)
       )
         return stop('Invalid guest')
+      if (m.protocol !== protocol)
+        return stop(
+          'The game has been updated. Refresh this page before joining.',
+        )
       const guest = m.guest.toLowerCase()
       const name =
         typeof m.name === 'string'

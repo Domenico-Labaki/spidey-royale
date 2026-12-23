@@ -1,124 +1,313 @@
 import * as T from 'three'
-import {blocks} from './island.js'
+import { blocks } from './island.js'
+import { sunlight } from './daylight.js'
 
 // Standalone atlas for the shop windows on the lower levels. Original storefronts
 // are shared by every district, without one mesh / material per business.
 function storefronts() {
- const sheet=document.createElement('canvas');sheet.width=1024;sheet.height=1024
- const g=sheet.getContext('2d')
- const names=['DELI   •   24 HRS','C O F F E E','PIZZA','M A R K E T','SUBWAY','FLORIST','DINER  421','BOOKS']
- const awnings=['#2e766b','#171f3b','#d7422a','#192739','#36445a','#643767','#128d95','#68553e']
- for(let j=0;j<8;j++){
-  g.save();g.translate(j%2*512,(j>>1)*256)
-  g.fillStyle='#17172b';g.fillRect(0,0,512,256)
-  const window=g.createLinearGradient(0,82,0,244)
-  window.addColorStop(0,'#ffecaa');window.addColorStop(.42,j%3?'#c97b51':'#579aae');window.addColorStop(1,'#382645')
-  for(let pane=0;pane<5;pane++){
-   const x=18+pane*97
-   g.fillStyle=window;g.fillRect(x,80,90,150)
-   g.fillStyle='#15142c66';g.fillRect(x,104,90,5)
-   g.fillStyle='#ffe7ae';g.fillRect(x+19,86,51,4)
-   g.fillStyle='#261d33'
-   if(pane!==2)for(let row=0;row<2;row++){
-    g.fillRect(x,176+row*39,90,5)
-    for(let k=0;k<6;k++){
-     const h=7+((pane*59+row*17+k*31+j*27)%19)
-     g.fillStyle=['#692f3e','#a8483a','#342e46','#54405a'][(k+row+j)%4]
-     g.fillRect(x+5+k*14,176+row*39-h,11,h)
+  const sheet = document.createElement('canvas')
+  sheet.width = 1024
+  sheet.height = 1024
+  const g = sheet.getContext('2d')
+  const names = [
+    'DELI   •   24 HRS',
+    'C O F F E E',
+    'PIZZA',
+    'M A R K E T',
+    'SUBWAY',
+    'FLORIST',
+    'DINER  421',
+    'BOOKS',
+  ]
+  const awnings = [
+    '#2e766b',
+    '#171f3b',
+    '#d7422a',
+    '#192739',
+    '#36445a',
+    '#643767',
+    '#128d95',
+    '#68553e',
+  ]
+  for (let j = 0; j < 8; j++) {
+    g.save()
+    g.translate((j % 2) * 512, (j >> 1) * 256)
+    g.fillStyle = '#17172b'
+    g.fillRect(0, 0, 512, 256)
+    const window = g.createLinearGradient(0, 82, 0, 244)
+    window.addColorStop(0, '#ffecaa')
+    window.addColorStop(0.42, j % 3 ? '#c97b51' : '#579aae')
+    window.addColorStop(1, '#382645')
+    for (let pane = 0; pane < 5; pane++) {
+      const x = 18 + pane * 97
+      g.fillStyle = window
+      g.fillRect(x, 80, 90, 150)
+      g.fillStyle = '#15142c66'
+      g.fillRect(x, 104, 90, 5)
+      g.fillStyle = '#ffe7ae'
+      g.fillRect(x + 19, 86, 51, 4)
+      g.fillStyle = '#261d33'
+      if (pane !== 2)
+        for (let row = 0; row < 2; row++) {
+          g.fillRect(x, 176 + row * 39, 90, 5)
+          for (let k = 0; k < 6; k++) {
+            const h = 7 + ((pane * 59 + row * 17 + k * 31 + j * 27) % 19)
+            g.fillStyle = ['#692f3e', '#a8483a', '#342e46', '#54405a'][
+              (k + row + j) % 4
+            ]
+            g.fillRect(x + 5 + k * 14, 176 + row * 39 - h, 11, h)
+          }
+        }
+      else {
+        g.fillStyle = '#281e35'
+        g.fillRect(x + 8, 111, 74, 4)
+        g.fillRect(x + 12, 170, 5, 29)
+        g.fillStyle = '#ff6b4a'
+        g.fillRect(x + 18, 128, 52, 19)
+        g.fillStyle = '#fff7e0'
+        g.font = 'bold 15px Arial'
+        g.fillText('OPEN', x + 22, 143)
+      }
+      g.fillStyle = '#e3f9ff29'
+      g.beginPath()
+      g.moveTo(x + 52, 80)
+      g.lineTo(x + 84, 80)
+      g.lineTo(x + 30, 229)
+      g.lineTo(x, 229)
+      g.fill()
     }
-   }else{
-    g.fillStyle='#281e35';g.fillRect(x+8,111,74,4);g.fillRect(x+12,170,5,29)
-    g.fillStyle='#ff6b4a';g.fillRect(x+18,128,52,19)
-    g.fillStyle='#fff7e0';g.font='bold 15px Arial';g.fillText('OPEN',x+22,143)
-   }
-   g.fillStyle='#e3f9ff29';g.beginPath();g.moveTo(x+52,80);g.lineTo(x+84,80);g.lineTo(x+30,229);g.lineTo(x,229);g.fill()
+    g.fillStyle = awnings[j]
+    g.fillRect(0, 12, 512, 57)
+    g.fillStyle = '#fff7dd'
+    g.fillRect(0, 68, 512, 4)
+    g.font = '900 42px Arial'
+    g.textAlign = 'center'
+    g.fillText(names[j], 256, 55, 464)
+    g.restore()
   }
-  g.fillStyle=awnings[j];g.fillRect(0,12,512,57)
-  g.fillStyle='#fff7dd';g.fillRect(0,68,512,4)
-  g.font='900 42px Arial';g.textAlign='center';g.fillText(names[j],256,55,464)
-  g.restore()
- }
- const map=new T.CanvasTexture(sheet);map.colorSpace=T.SRGBColorSpace;map.anisotropy=4
- return map
+  const map = new T.CanvasTexture(sheet)
+  map.colorSpace = T.SRGBColorSpace
+  map.anisotropy = 4
+  return map
 }
-export function skyline(scene,wall){
- const sheet=document.createElement('canvas');sheet.width=1536;sheet.height=2048
- wall.forEach(({map},i)=>sheet.getContext('2d').drawImage(map.image,i%3*512,(i/3|0)*1024))
- const tex=new T.CanvasTexture(sheet);tex.colorSpace=T.SRGBColorSpace;tex.anisotropy=4
- const shopMap=storefronts()
- const mat=new T.MeshBasicMaterial({map:tex,side:T.DoubleSide,vertexColors:true})
- mat.onBeforeCompile=s=>{
-  s.uniforms.shopMap={value:shopMap}
-  s.vertexShader='attribute float tile; varying float style; varying vec3 world;\n'+s.vertexShader.replace('#include <uv_vertex>','#include <uv_vertex>\n style=tile;world=position;')
-  s.fragmentShader='uniform sampler2D shopMap; varying float style; varying vec3 world;\n'+s.fragmentShader.replace('#include <map_fragment>',`
+export function skyline(scene, wall, shadow) {
+  const sheet = document.createElement('canvas')
+  sheet.width = 1536
+  sheet.height = 2048
+  wall.forEach(({ map }, i) =>
+    sheet
+      .getContext('2d')
+      .drawImage(map.image, (i % 3) * 512, ((i / 3) | 0) * 1024),
+  )
+  const tex = new T.CanvasTexture(sheet)
+  tex.colorSpace = T.SRGBColorSpace
+  tex.anisotropy = 4
+  const shopMap = storefronts()
+  const mat = new T.MeshBasicMaterial({
+    map: tex,
+    side: T.DoubleSide,
+    vertexColors: true,
+  })
+  mat.onBeforeCompile = (s) => {
+    s.uniforms.shopMap = { value: shopMap }
+    s.uniforms.shadeMap = { value: shadow }
+    s.vertexShader =
+      'attribute float tile; varying float style; varying vec3 world;\n' +
+      s.vertexShader.replace(
+        '#include <uv_vertex>',
+        '#include <uv_vertex>\n style=tile;world=position;',
+      )
+    s.fragmentShader =
+      sunlight +
+      'uniform sampler2D shopMap; varying float style; varying vec3 world;\n' +
+      s.fragmentShader.replace(
+        '#include <map_fragment>',
+        `
+   float sun=sunlight(world);
+   float level=smoothstep(2.,49.,world.y);
+   vec3 view=normalize(cameraPosition-world);
    if(style>-.1){
-    vec2 uv0=(vec2(mod(style,3.),1.-floor(style/3.))+.008+.984*fract(vMapUv))/vec2(3.,2.);
-    diffuseColor*=texture2D(map,uv0);
-    // Concrete trim catches the last light, with cooler shaded alley walls.
-    vec2 edge=abs(fract(vMapUv*vec2(4.,8.))-.5);
-    float trim=smoothstep(.461,.49,edge.x)*.75+smoothstep(.453,.5,edge.y)*.25;
-    diffuseColor.rgb=mix(diffuseColor.rgb,vec3(.085,.066,.102),trim*.8);
-    float level=smoothstep(3.,80.,world.y);
-    diffuseColor.rgb*=.68+.55*level;
-    vec3 view=normalize(cameraPosition-world);
-    float light=pow(max(0.,dot(view.xz,normalize(vec2(-.47,1.)))),4.);
-    diffuseColor.rgb+=vec3(.23,.072,.026)*light*level;
-    if(world.y<3.45){
-      float shop=mod(style*3.+floor(vMapUv.y*4.+.0005),8.);
-      vec2 scroll=vec2(fract(vMapUv.x*4.),world.y/3.45);
-      vec2 uvShop=(vec2(mod(shop,2.),3.-floor(shop/2.))+.005+.99*scroll)/vec2(2.,4.);
-      diffuseColor.rgb=texture2D(shopMap,uvShop).rgb;
+    float id=floor(style+.1);
+    vec2 uv0=(vec2(mod(id,3.),1.-floor(id/3.))+.001+.998*fract(vMapUv))/vec2(3.,2.);
+    vec2 scale=vMapUv/vec2(3.,2.);
+    vec3 surface=textureGrad(map,uv0,dFdx(scale),dFdy(scale)).rgb;
+    float glass=smoothstep(.006,.062,surface.b-surface.r);
+    float reflection=smoothstep(-.48,.45,-view.y+.32*level);
+    // Near glass picks up the silhouettes opposite it. Reuse the daylight
+    // height map instead of rendering a second pass through the whole city.
+    vec3 face=normalize(cross(dFdx(world),dFdy(world)));
+    vec3 ray=reflect(-view,face);
+    float proximity=1.-smoothstep(23.,102.,length(cameraPosition-world));
+    vec3 glint=vec3(.132,.205,.272)*reflection;
+    if(glass>.02&&proximity>0.){
+      float shade=0.;
+      for(int j=1;j<=3;j++){
+        float dist=float(j*j)*3.9;
+        vec3 probe=world+dist*ray;
+        shade=max(shade,(1.-sunlight(probe))*(1.-dist*.006));
+      }
+      float fresnel=pow(1.-clamp(abs(dot(face,view)),0.,1.),3.);
+      glint+=vec3(.107,.142,.16)*fresnel;
+      glint=mix(glint,vec3(.019,.034,.056),proximity*.85*shade);
+      float spec=max(0.,dot(ray,normalize(vec3(1.,3.,-2.))));
+      glint+=vec3(.7,.61,.47)*pow(spec,96.)*proximity;
     }
+    surface+=glass*glint;
+    if(world.y<2.92){
+      float shop=mod(id*3.+floor(vMapUv.y*2.+.0005)+floor(vMapUv.x*2.),12.);
+      if(shop<8.){
+       vec2 scroll=vec2(fract(vMapUv.x*2.),world.y/2.92);
+       vec2 uvShop=(vec2(mod(shop,2.),3.-floor(shop/2.))+.005+.99*scroll)/vec2(2.,4.);
+       surface=texture2D(shopMap,uvShop).rgb*1.34;
+      }
+    }
+    diffuseColor.rgb*=surface*(.89+.2*level);
    }else{
-    vec2 tileDist=abs(fract(world.xz*.42)-.5);
-    float seam=smoothstep(.461,.498,max(tileDist.x,tileDist.y));
-    diffuseColor.rgb*=1.-.26*seam;
+    vec2 tileDist=abs(fract(world.xz*.47)-.5);
+    float seam=smoothstep(.464,.497,max(tileDist.x,tileDist.y));
+    vec3 seed=fract(floor(world.xzx*22.)*.1031);
+    seed+=dot(seed,seed.yzx+33.33);
+    float grit=fract((seed.x+seed.y)*seed.z);
+    float near=1.-smoothstep(15.,78.,length(cameraPosition-world));
+    diffuseColor.rgb*=1.-near*(.27*seam+.15*grit);
    }
-  `)
- }
- const sectors=new Map(), meshes=[]
- for(const b of blocks){
-  if(b.statue||b.torch)continue
-  const key=Math.floor(b.x/112)+100*Math.floor(b.z/112)
-  if(!sectors.has(key))sectors.set(key,[])
-  sectors.get(key).push(b)
- }
- for(const group of sectors.values()){
-  const v=[],uv=[],tile=[],color=[],ix=[]
-  function pt(x,y,z,u,w,k,c){v.push(x,y,z);uv.push(u,w);tile.push(k);color.push(...c)}
-  for(const b of group){
-   const {p,h,style}=b
-   const shape=[]
-   // Landmark tops use setbacks; the full ground footprint remains unchanged.
-   const empire=b.landmark==='Empire State', trade=b.landmark==='One World Trade',chrysler=b.landmark==='Chrysler'
-   const tiers=empire?[[0,1,1],[.35,1,1],[.35,.71,.9],[.5,.71,.9],[.5,.48,.82],[.92,.48,.82],[.92,.32,.62],[1,.32,.62]]:trade?[[0,1,1],[1,.7,.7]]:chrysler?[[0,1,1],[.35,1,1],[.35,.67,.67],[.87,.67,.67],[.87,.55,.55],[1,.55,.55]]:[[0,1,1],[1,1,1]]
-   for(let i=0;i<p.length;i+=2){
-    const j=(i+2)%p.length,x=p[i],z=p[i+1],a=p[j],d=p[j+1],len=Math.hypot(x-a,z-d)
-    if(len===0)continue
-    const l=.61+.49*Math.abs((a-x)/len),t=Math.max(.08,len/30),off=(Math.abs(Math.ceil(b.z))%6)*.25
-    const tint=[l,l*.91,l*.96]
-    for(let k=0;k<tiers.length;k++){
-     const [f,sx,sz]=tiers[k],n=tile.length
-     pt(b.x+(x-b.x)*sx,f*h,b.z+(z-b.z)*sz,0,f*h/60+off,style,tint)
-     pt(b.x+(a-b.x)*sx,f*h,b.z+(d-b.z)*sz,t,f*h/60+off,style,tint)
-     if(k)ix.push(n-2,n-1,n+1,n-2,n+1,n)
+   diffuseColor.rgb*=solar(sun);
+  `,
+      )
+  }
+  const sectors = new Map(),
+    meshes = []
+  for (const b of blocks) {
+    if (b.statue || b.torch) continue
+    const key = Math.floor(b.x / 112) + 100 * Math.floor(b.z / 112)
+    if (!sectors.has(key)) sectors.set(key, [])
+    sectors.get(key).push(b)
+  }
+  for (const group of sectors.values()) {
+    const v = [],
+      uv = [],
+      tile = [],
+      color = [],
+      ix = []
+    function pt(x, y, z, u, w, k, c) {
+      v.push(x, y, z)
+      uv.push(u, w)
+      tile.push(k)
+      color.push(...c)
     }
-    shape.push(new T.Vector2(v[v.length-6],v[v.length-4]))
-   }
-   const n=tile.length
-   const faces=T.ShapeUtils.triangulateShape(shape,[])
-   for(const p of shape)pt(p.x,h,p.y,0,0,-1,[.085+.006*style,.062+.006*style,.122+.008*style])
-   for(const f of faces)ix.push(n+f[0],n+f[1],n+f[2])
+    for (const b of group) {
+      const { p, h } = b,
+        style = b.landmark === 'One World Trade' ? 1 : b.landmark ? 0 : b.style
+      let winding = 0
+      for (let i = 0; i < p.length; i += 2) {
+        const j = (i + 2) % p.length
+        winding += p[i] * p[j + 1] - p[j] * p[i + 1]
+      }
+      const direction = Math.sign(winding)
+      const shade = 0.9 + 0.14 * Math.sin(27 * b.x + 11 * b.z)
+      const shape = []
+      // Landmark tops use setbacks; the full ground footprint remains unchanged.
+      const empire = b.landmark === 'Empire State',
+        trade = b.landmark === 'One World Trade',
+        chrysler = b.landmark === 'Chrysler'
+      const tiers = empire
+        ? [
+            [0, 1, 1],
+            [0.35, 1, 1],
+            [0.35, 0.71, 0.9],
+            [0.5, 0.71, 0.9],
+            [0.5, 0.48, 0.82],
+            [0.92, 0.48, 0.82],
+            [0.92, 0.32, 0.62],
+            [1, 0.32, 0.62],
+          ]
+        : trade
+          ? [
+              [0, 1, 1],
+              [1, 0.7, 0.7],
+            ]
+          : chrysler
+            ? [
+                [0, 1, 1],
+                [0.35, 1, 1],
+                [0.35, 0.67, 0.67],
+                [0.87, 0.67, 0.67],
+                [0.87, 0.55, 0.55],
+                [1, 0.55, 0.55],
+              ]
+            : [
+                [0, 1, 1],
+                [1, 1, 1],
+              ]
+      for (let i = 0; i < p.length; i += 2) {
+        const j = (i + 2) % p.length,
+          x = p[i],
+          z = p[i + 1],
+          a = p[j],
+          d = p[j + 1],
+          len = Math.hypot(x - a, z - d)
+        if (len === 0) continue
+        const facing = (direction * ((d - z) * 0.45 + (a - x) * 0.89)) / len
+        const l = (0.86 + 0.29 * facing) * shade,
+          t = Math.max(1, Math.round(len / 1.48)) / 8,
+          off = (Math.abs(Math.ceil(b.z)) % 4) * 0.5
+        const tint = [l, l * (0.98 - 0.025 * facing), l * (1 - 0.073 * facing)]
+        for (let k = 0; k < tiers.length; k++) {
+          const [f, sx, sz] = tiers[k],
+            n = tile.length
+          pt(
+            b.x + (x - b.x) * sx,
+            f * h,
+            b.z + (z - b.z) * sz,
+            direction < 0 ? 0 : t,
+            (f * h - 2.92) / 32 + off,
+            style,
+            tint,
+          )
+          pt(
+            b.x + (a - b.x) * sx,
+            f * h,
+            b.z + (d - b.z) * sz,
+            direction < 0 ? t : 0,
+            (f * h - 2.92) / 32 + off,
+            style,
+            tint,
+          )
+          if (k) ix.push(n - 2, n - 1, n + 1, n - 2, n + 1, n)
+        }
+        shape.push(new T.Vector2(v[v.length - 6], v[v.length - 4]))
+      }
+      const n = tile.length
+      const faces = T.ShapeUtils.triangulateShape(shape, [])
+      for (const p of shape)
+        pt(p.x, h, p.y, 0, 0, -1, [
+          0.177 + 0.034 * style,
+          0.179 + 0.032 * style,
+          0.175 + 0.03 * style,
+        ])
+      for (const f of faces) ix.push(n + f[0], n + f[1], n + f[2])
+    }
+    const geo = new T.BufferGeometry()
+    for (const [k, data, d] of [
+      ['position', v, 3],
+      ['uv', uv, 2],
+      ['tile', tile, 1],
+      ['color', color, 3],
+    ])
+      geo.setAttribute(k, new T.Float32BufferAttribute(data, d))
+    geo.setIndex(ix)
+    const m = new T.Mesh(geo, mat)
+    m.matrixAutoUpdate = false
+    geo.computeBoundingSphere()
+    scene.add(m)
+    meshes.push(m)
   }
-  const geo=new T.BufferGeometry()
-  for(const [k,data,d] of [['position',v,3],['uv',uv,2],['tile',tile,1],['color',color,3]])geo.setAttribute(k,new T.Float32BufferAttribute(data,d))
-  geo.setIndex(ix)
-  const m=new T.Mesh(geo,mat);geo.computeBoundingSphere();scene.add(m);meshes.push(m)
- }
- return cam=>{
-  for(const m of meshes){
-   const {center,radius}=m.geometry.boundingSphere
-   m.visible=center.distanceToSquared(cam.position)<(radius+800)**2
+  const update = (cam) => {
+    for (const m of meshes) {
+      const { center, radius } = m.geometry.boundingSphere
+      m.visible = center.distanceToSquared(cam.position) < (radius + 835) ** 2
+    }
   }
- }
+  update.material = mat
+  return update
 }

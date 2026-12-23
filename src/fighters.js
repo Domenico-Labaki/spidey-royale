@@ -188,6 +188,8 @@ export const buttons = {
   F: 2048,
   Ctrl: 4096,
   R: 8192,
+  Climb: 16384,
+  Use: 32768,
 }
 
 // Individual move variations share input timing and advertised base damage.

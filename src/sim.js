@@ -8,6 +8,8 @@ import {
   chooseAnchor,
   floor,
   land,
+  lot,
+  bounds,
   clear,
   clamp,
 } from './island.js'
@@ -20,8 +22,8 @@ import {
   marks,
   tracked,
 } from './discovery.js'
-import { heroes, fighterMove } from './fighters.js'
-const { sin, cos, hypot, abs, min, max, atan2, round } = Math
+import { heroes, fighterMove, buttons } from './fighters.js'
+const { sin, cos, hypot, min, max, atan2, round } = Math
 export const dt = 1 / 30,
   DURATION = 230
 export const dist = (p, q) => hypot(p.x - q.x, p.y - q.y, p.z - q.z)
@@ -41,6 +43,15 @@ export function canRecruit(p, q) {
     dist(q, p) < 15 &&
     clear(p, { ...q, y: q.y + 1 })
   )
+}
+// This is also used by the HUD. A nearby ride or recruit takes precedence
+// over spending a carried charge, including on the authoritative server.
+export function interaction(p, actors) {
+  if (dist(p, battery) < 12) return 'outbound'
+  if (dist(p, liberty) < 12 || dist(p, torch) < 8) return 'return'
+  if (actors.some((q) => canRecruit(p, q))) return 'recruit'
+  if (p.item) return 'power'
+  return ''
 }
 export function releaseCrew(actors, id) {
   for (const a of actors) {
@@ -77,6 +88,9 @@ export function actor(id, name, k, b, bot = false, hench = false) {
     energy: 40,
     ground: true,
     wall: false,
+    climbing: false,
+    swimming: false,
+    focus: -1,
     rope: null,
     held: 0,
     action: 0,
@@ -219,7 +233,7 @@ export class Arena {
       this.event('ko', credit, q)
     }
   }
-  strike(p, key) {
+  strike(p, key, repeat = false) {
     const special = key === 'Q',
       fire = p.flame && key === 'C',
       bomb = fire || (p.k === 3 && (special || key === 'C')),
@@ -244,10 +258,16 @@ export class Arena {
         dist(p, q) < (bomb ? 42 : range) &&
         clear(p, { ...q, y: q.y + 1.1 }),
     )
+    // One initial swing is enough on a miss. A held key can pick up an
+    // opponent entering reach later without tying up movement in the meantime.
+    if (repeat && !targets.length) return
+    // Keep a launched or phased-through opponent in the string even
+    // when a nearer fighter briefly crosses our path.
     const cost = (q) =>
       dist(p, q) *
       (1.4 - 0.65 * cos(angle(p, q) - p.yaw)) *
-      (q.hench ? 1.45 : 1)
+      (q.hench ? 1.45 : 1) *
+      (p.window && q.id === p.focus ? 0.23 : 1)
     targets.sort((a, b) => cost(a) - cost(b))
     p.action = type
     p.anim = type === 7 ? 0.62 : 0.33
@@ -261,7 +281,7 @@ export class Arena {
             ? 0.38
             : 0.215
     p.combo = seq
-    p.window = 0.92
+    p.window = 1.06
     if (special) {
       p.energy = 0
       p.inv = p.k === 1 ? 1.45 : 0.54
@@ -273,6 +293,7 @@ export class Arena {
     }
     p.rope = null
     const first = targets[0]
+    p.focus = first.id
     p.yaw = angle(p, first)
     if (first.inv > 0) {
       // A well-timed dodge opens a short counter window. Late dodges still evade.
@@ -417,6 +438,7 @@ export class Arena {
         mask |= 16
       if ((q.y - p.y > 3 || p.wall || d > 38) && tick % 28 === 0) mask |= 32
     }
+    if (p.wall && mask & 1 && !(mask & 16)) mask |= buttons.Climb
     if (p.hench && !owner && d > 20) mask = 0
     if (!p.hench && attack && !danger) {
       // Attack in waves, then circle to give an opponent a chance to respond.
@@ -478,7 +500,16 @@ export class Arena {
         }
         return null
       }
-      const order = p.bot ? this.ai(p) : inputs[p.id] || { mask: 0, yaw: p.yaw }
+      let order = p.bot ? this.ai(p) : inputs[p.id] || { mask: 0, yaw: p.yaw }
+      if (((order.mask & ~p.held) | (order.tap || 0)) & buttons.Use) {
+        const action = interaction(p, this.actors)
+        order = {
+          ...order,
+          tap:
+            (order.tap || 0) |
+            (action === 'power' ? buttons.R : action ? buttons.E : 0),
+        }
+      }
       if (
         !p.trip &&
         !p.stun &&
@@ -499,8 +530,14 @@ export class Arena {
       if (!p.hp || !orders[p.id]) continue
       const input = orders[p.id]
       const tap = (input.mask & ~p.held) | (input.tap || 0)
+      // Buffer an early button through recovery or short hit stun. Holding
+      // strike only repeats between actions, never replaces an explicit input.
+      if (!p.trip && tap & 1472 && (!(tap & buttons.Q) || p.energy >= 100)) {
+        p.buffer = tap & 1472
+        p.delay = 0.36
+      }
       if (!p.stun && !p.trip) {
-        p.yaw = input.yaw
+        if (!p.lock || !p.action) p.yaw = input.yaw
         if (tap & 512 && !p.hench) {
           const outbound = dist(p, battery) < 12
           if (outbound || dist(p, liberty) < 12 || dist(p, torch) < 8) {
@@ -523,10 +560,8 @@ export class Arena {
             }
           }
         }
-        if (!p.trip && tap & 1472) {
-          p.buffer = tap & 1472
-          p.delay = 0.25
-        }
+        if (!p.bot && !p.trip && !p.lock && !p.buffer && input.mask & 64)
+          this.strike(p, 'Z', true)
         if (!p.trip && p.buffer && p.delay > 0 && !p.lock) {
           this.strike(
             p,
@@ -580,6 +615,31 @@ function dodge(p, input) {
   p.rope = null
   p.lock = 0.12
 }
+// Use the closest point on the actual facade, including angled corners.
+function faceWall(p, block, yaw) {
+  let nearest = Infinity
+  const points = block?.p
+  if (!points) return yaw
+  for (let i = 0, j = points.length - 2; i < points.length; j = i, i += 2) {
+    const x = points[i] - points[j],
+      z = points[i + 1] - points[j + 1]
+    const u = clamp(
+      ((p.x - points[j]) * x + (p.z - points[j + 1]) * z) /
+        (x * x + z * z || 1),
+      0,
+      1,
+    )
+    const dx = points[j] + x * u - p.x,
+      dz = points[j + 1] + z * u - p.z
+    const d = dx * dx + dz * dz
+    if (d < nearest) {
+      nearest = d
+      yaw = atan2(dx, -dz)
+    }
+  }
+  return yaw
+}
+export const waterline = -1.1
 export function integrate(p, input) {
   if (p.trip) {
     p.ferry = Math.min(1, p.ferry + dt / 6)
@@ -592,7 +652,7 @@ export function integrate(p, input) {
     p.vx = (b.x - a.x) / 6
     p.vy = 0
     p.vz = (b.z - a.z) / 6
-    p.ground = false
+    p.ground = p.climbing = p.swimming = p.wall = p.gliding = false
     p.held = input.mask
     if (f === 1) {
       p.trip = 0
@@ -615,7 +675,11 @@ export function integrate(p, input) {
     'castDelay',
   ])
     p[k] = max(0, p[k] - dt)
-  if (!p.window) p.combo = ''
+  if (!p.window) {
+    p.combo = ''
+    p.focus = -1
+  }
+  if (!p.delay) p.buffer = 0
   if (!p.anim) p.action = 0
   const side = Number(!!(mask & 8)) - Number(!!(mask & 4)),
     gas = Number(!!(mask & 1)) - Number(!!(mask & 2))
@@ -627,21 +691,26 @@ export function integrate(p, input) {
     dz = (-c * gas + s * side) / dir
   const rush = p.boost === 1 ? 1.15 : 1
   const speed = heroes[p.k].speed * (p.hench ? 0.72 : rush)
-  if (p.ground || p.wall) p.air = 1
+  const wasClimbing = p.climbing
+  const wantsClimb =
+    !!(mask & buttons.Climb) && gas > 0 && !(mask & 16) && !p.lock && !p.stun
+  if (wasClimbing && !wantsClimb && !p.action && !p.stun) p.vy = min(p.vy, 1.5)
+  if (p.ground || p.wall || p.swimming) p.air = 1
   if (tap & 32 && p.air && !p.lock) {
     p.rope = null
-    p.vy = p.ground ? 23 : p.wall ? 27 : 14
+    p.vy = p.ground || p.swimming ? 23 : p.wall ? 27 : 14
     p.vx = p.vx * 0.48 + s * 33 * speed
     p.vz = p.vz * 0.48 - c * 33 * speed
-    if (!p.ground && !p.wall) p.air = 0
+    if (!p.ground && !p.wall && !p.swimming) p.air = 0
     p.ground = false
   }
   if (tap & 2048 && !p.cd && !p.lock) dodge(p, input)
   p.gliding = p.k === 3 && !!(mask & 16) && !p.stun && !p.lock
   if (p.gliding) {
-    p.vy = p.ground
-      ? 19
-      : p.vy * 0.91 + (mask & 4096 ? -1.1 : p.y > 165 ? 0.22 : 1.32)
+    p.vy =
+      p.ground || p.swimming
+        ? 19
+        : p.vy * 0.91 + (mask & 4096 ? -1.1 : p.y > 165 ? 0.22 : 1.32)
     p.vx += ((s * 47 + dx * 16) * rush - p.vx) * 0.11
     p.vz += ((-c * 47 + dz * 16) * rush - p.vz) * 0.11
     p.air = 1
@@ -653,16 +722,19 @@ export function integrate(p, input) {
         p.casts++
         p.air = 1
         // Convert dive momentum into forward speed at the bottom of a catch.
-        const launch = 9 + clamp(-p.vy * 0.34, 0, 19)
-        p.vy = p.ground ? 20 : max(-15, p.vy * 0.74)
-        p.vx += s * launch * rush
-        p.vz -= c * launch * rush
+        const launch = 11 + clamp(-p.vy * 0.42, 0, 20)
+        const dx = a.x - p.x,
+          dz = a.z - p.z,
+          reach = max(1, hypot(dx, dz))
+        p.vy = p.ground || p.swimming ? 17 : max(-16, p.vy * 0.81)
+        p.vx += (s * 0.38 + (dx / reach) * 0.62) * launch * rush
+        p.vz += (-c * 0.38 + (dz / reach) * 0.62) * launch * rush
       } else {
         p.castDelay = 0.12
         if (p.ground || p.wall) {
           p.vy = 24
-          p.vx += s * 4
-          p.vz -= c * 4
+          p.vx += s * 12
+          p.vz -= c * 12
         } else if (p.vy < -18 && (mask & 4096) === 0) p.vy = -18
       }
     }
@@ -670,29 +742,51 @@ export function integrate(p, input) {
     const release = clamp(hypot(p.vx, p.vz) * 0.19, 4, 10)
     p.rope = null
     p.vy = max(7, p.vy + release)
-    p.vx += s * 6
-    p.vz -= c * 6
+    const speed = max(1, hypot(p.vx, p.vz))
+    p.vx += (p.vx / speed) * 6
+    p.vz += (p.vz / speed) * 6
     if (p.k === 0 && !p.bot) p.energy = min(100, p.energy + 2)
   }
   let r = p.rope
   if (r) {
     r.age += dt
     const len = dist(r, p) || 1
-    const pull = 26 + max(0, len - r.len) * 35
-    r.len = max(7, r.len - dt * (mask & 4096 ? 0 : gas < 0 ? 2 : 8))
-    p.vx += (((r.x - p.x) / len) * pull + (s * 16 + dx * 28) * rush) * dt
-    p.vz += (((r.z - p.z) / len) * pull + (-c * 16 + dz * 28) * rush) * dt
-    p.vy += (((r.y - p.y) / len) * pull + 6) * dt
-    const crossed = (r.x - p.x) * s - (r.z - p.z) * c < -9 || p.y > r.y - 1
+    // Take up slack as we approach the anchor. At the bottom the taut
+    // line redirects velocity up the arc, conserving tangential momentum.
+    const ax = (r.x - p.x) / len,
+      ay = (r.y - p.y) / len,
+      az = (r.z - p.z) / len
+    const diving = mask & 4096
+    const pull = 40 + 12 * max(0, 1 - r.age * 2) + max(0, len - r.len) * 28
+    r.len = max(8, min(r.len, len + 0.18) - dt * (diving ? 0 : 4))
+    const drive = (gas < 0 ? -17 : 13 + gas * 8) * rush
+    p.vx += (ax * pull + s * drive + c * side * 38) * dt
+    p.vz += (az * pull - c * drive + s * side * 38) * dt
+    p.vy += (ay * pull + (diving ? 0 : 6)) * dt
+    // A low roof-edge attachment needs a little lift just before arrival.
+    // Only help when closing in along the line. Diving opts out.
+    const reach = hypot(r.x - p.x, r.z - p.z)
+    const closing = ((r.x - p.x) * p.vx + (r.z - p.z) * p.vz) / max(1, reach)
+    if (!diving && closing > 15 && reach < 28 && r.y - p.y < 14) {
+      const eta = max(0.16, reach / closing)
+      const needed = min(20, (r.y + 1.8 - p.y) / eta + 6 * eta)
+      p.vy += clamp(needed - p.vy, 0, 1.8)
+    }
+    const crossed = (r.x - p.x) * s - (r.z - p.z) * c < -7 || p.y > r.y + 1
     const cut = r.age > 0.15 && round(r.age / dt) % 4 === 0 && !clear(p, r)
     if (cut || r.age > 1.85 || (r.age > 0.32 && crossed)) {
       p.rope = null
-      p.vy = max(p.vy, cut ? 6 : 14)
+      p.vy = max(p.vy, cut ? 6 : 9)
       p.castDelay = 0.1
       r = null
     }
+  } else if (p.swimming && !p.gliding && !p.stun && p.vy <= 0) {
+    const pace = (mask & 16 ? 18 : 10) * speed
+    p.vx += (dx * pace - p.vx) * 0.24
+    p.vz += (dz * pace - p.vz) * 0.24
+    if (hypot(p.vx, p.vz) > 0.6 && !p.action) p.yaw = atan2(p.vx, -p.vz)
   } else if (!p.stun && !p.gliding && p.action !== 8) {
-    const force = p.ground ? 10 : !gas && !side ? 0.41 : 1.26,
+    const force = p.ground ? 10 : !gas && !side ? 0.24 : 1.26,
       cap = p.ground ? 17 : 37
     p.vx += (dx * cap * speed - p.vx) * dt * force
     p.vz += (dz * cap * speed - p.vz) * dt * force
@@ -719,8 +813,9 @@ export function integrate(p, input) {
       p.vz -= w * radial
     }
   }
-  p.wall = false
+  p.wall = p.climbing = p.swimming = false
   p.ground = false
+  let facade
   // Subdivide fast horizontal movement so even thin buildings stop high-speed dashes.
   // Test both slide axes against the entire block index, including neighboring walls.
   const moveX = x - p.x,
@@ -728,7 +823,7 @@ export function integrate(p, input) {
     steps = min(12, max(1, Math.ceil(hypot(moveX, moveZ) / 0.55)))
   x = p.x
   z = p.z
-  const clearance = max(p.y, y) + 0.08
+  const clearance = max(0, p.y, y) + 0.08
   let advanceX = moveX / steps,
     advanceZ = moveZ / steps
   for (let i = 0; i < steps; i++) {
@@ -740,6 +835,7 @@ export function integrate(p, input) {
       continue
     }
     p.wall = true
+    if (wantsClimb) facade = lot(nx, nz, 0.44)
     if (advanceX && floor(nx, z, 0.44) <= clearance) {
       x = nx
       advanceZ = 0
@@ -753,25 +849,41 @@ export function integrate(p, input) {
       break
     }
   }
-  if (p.wall && (gas > 0 || r || p.gliding) && !p.stun) {
-    p.vy = max(p.vy, r || p.gliding ? 31 : 23)
+  if (p.wall && wantsClimb) {
+    const inward = faceWall({ x, z }, facade, yaw)
+    if (cos(inward - yaw) > 0.25) {
+      p.climbing = true
+      p.yaw = inward
+      p.vy = (wasClimbing ? 16 : 12) * speed
+      y = p.y + p.vy * dt
+    }
+  } else if (wasClimbing && wantsClimb && !p.wall) {
+    // Carry the last hand-over-hand step over the lip.
+    p.vx = s * 9
+    p.vz = -c * 9
+    p.vy = 5
+  } else if (p.wall && (r || p.gliding) && !p.stun && !(mask & 4096)) {
+    p.vy = max(p.vy, 23)
     y = p.y + p.vy * dt
   }
-  if (y < 1 && !land(x, z)) {
-    const n = hypot(x, z) || 1
-    p.vy = 27
-    p.vx = (-x / n) * 36
-    p.vz = (-z / n) * 36
-    y = 1
+  if (x < bounds.left || x > bounds.right) {
+    x = clamp(x, bounds.left, bounds.right)
+    p.vx = 0
   }
-  if (abs(x) > 800 || abs(z) > 3180 || z > 1990) {
-    p.vx = clamp(-p.x * 0.09, -50, 50)
-    p.vz = clamp(-p.z * 0.09, -50, 50)
-    x = clamp(x, -800, 800)
-    z = clamp(z, -3180, 1990)
+  if (z < bounds.top || z > bounds.bottom) {
+    z = clamp(z, bounds.top, bounds.bottom)
+    p.vz = 0
   }
   const ground = floor(x, z, 0.43)
-  if (y <= ground) {
+  if (y <= 0 && !ground && !land(x, z)) {
+    if (y <= waterline) {
+      p.swimming = true
+      p.climbing = false
+      p.rope = null
+      p.vy = 0
+      y = waterline
+    }
+  } else if (y <= ground) {
     p.ground = true
     p.vy = 0
     y = ground

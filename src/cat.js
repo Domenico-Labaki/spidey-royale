@@ -276,7 +276,7 @@ function eye(head, s) {
 
 // Hair is built in layers from the offset part down toward the shoulder
 // blades. Each lock has a root-to-tip coordinate for silk highlights and wind.
-function silverHair(head, detail) {
+function locksGeometry(detail) {
   const locks = []
   const add = (path, w, d, cut = 2.55) => {
     const sides = detail ? 17 : 9,
@@ -421,7 +421,11 @@ function silverHair(head, detail) {
       )
     }
   }
-  const hair = mount(head, mergeGeometries(locks), 0xe6edff, 0.39, 0.19)
+  return mergeGeometries(locks)
+}
+function silverHair(head, geometry) {
+  const hair = mount(head, geometry, 0xe6edff, 0.39, 0.19)
+  const material = hair.material
   const time = { value: 0 },
     speed = { value: 0 }
   hair.material.onBeforeCompile = (s) => {
@@ -453,14 +457,34 @@ function silverHair(head, detail) {
         ].join('\n'),
       )
   }
-  return (p, t) => {
+  const update = (p, t) => {
     time.value = t
     speed.value = Math.min(1, Math.hypot(p.vx, p.vz) / 36)
   }
+  update.dispose = () => material.dispose()
+  return update
 }
 
+// Only the hair uniforms vary per fighter. The dense static meshes and
+// their materials can be shared by portraits, players and their echoes.
+const outfits = new Map()
 export function catGear(bones, detail) {
   sculptFace(bones)
+  if (!outfits.has(detail)) {
+    const parts = {}
+    for (const name of ['head', 'hand_l', 'hand_r', 'spine_03']) {
+      parts[name] = new T.Group()
+      parts[name].position.copy(bones[name].position)
+    }
+    buildGear(parts, detail)
+    outfits.set(detail, { parts, locks: locksGeometry(detail) })
+  }
+  const { parts, locks } = outfits.get(detail)
+  for (const [name, group] of Object.entries(parts))
+    for (const part of group.children) bones[name].add(part.clone())
+  return silverHair(bones.head, locks)
+}
+function buildGear(bones, detail) {
   const head = bones.head,
     fur = []
   lips(head)
@@ -572,6 +596,4 @@ export function catGear(bones, detail) {
     0.21,
     0.75,
   ).position.set(0, 0.229, 0.151)
-
-  return silverHair(head, detail)
 }

@@ -51,12 +51,15 @@ function patch(q, pts, depth, c, offset) {
   g.computeVertexNormals()
   return build(q, g, c, 0.33, 0.26)
 }
+const masks = new Map()
 export function webMask(head, detail) {
-  const fit = new T.Group()
-  head.add(fit)
-  fit.scale.set(1.06, 0.89, 0.946)
-  fit.position.y = 0.001
-  head = fit
+  if (!masks.has(detail)) masks.set(detail, makeMask(detail))
+  head.add(masks.get(detail).clone())
+}
+function makeMask(detail) {
+  const head = new T.Group()
+  head.scale.set(1.06, 0.89, 0.946)
+  head.position.y = 0.001
   const shape = smooth(
     [
       [0, -0.125, 0.086],
@@ -162,5 +165,6 @@ export function webMask(head, detail) {
     )
     glass.material.emissive.set(0x8194a0)
   }
+  return head
 }
 export { catGear } from './cat.js'

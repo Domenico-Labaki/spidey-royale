@@ -3,7 +3,7 @@ import assert from 'node:assert/strict'
 import { randomUUID } from 'node:crypto'
 import { EventEmitter } from 'node:events'
 import { createHost } from '../server/host.js'
-import { controls, encode, decode } from '../src/wire.js'
+import { protocol, controls, encode, decode } from '../src/wire.js'
 import { Arena } from '../src/sim.js'
 
 // Exercise the real host message handlers without opening ports, waiting for
@@ -33,7 +33,7 @@ function harness() {
     ws.input = (obj) =>
       ws.emit('message', Buffer.from(JSON.stringify(obj)), false)
     ws.binary = (obj) => ws.emit('message', Buffer.from(controls(obj)), true)
-    ws.input({ type, guest: randomUUID(), name: 'Guest', ...opts })
+    ws.input({ type, protocol, guest: randomUUID(), name: 'Guest', ...opts })
     return ws
   }
   return {
@@ -162,4 +162,35 @@ test('stationary remote actors clear action flags without waiting for a full key
   decode(encode(a, 0, cache), b, 0)
   assert.equal(b.actors[1].action, 0)
   assert.equal(b.actors[1].gliding, false)
+})
+
+test('the server accepts climb and contextual use through the six-byte input frame', () => {
+  const h = harness()
+  const a = h.player('create', { fill: false })
+  const code = a.last('lobby').code
+  const b = h.player('join', { code })
+  a.input({ type: 'launch' })
+  const game = h.rooms.get(code).game
+  const [me] = game.actors
+  me.item = 1
+  a.binary({ mask: 16385, tap: 32768, yaw: 0 })
+  h.tick()
+  assert.equal(me.held, 16385)
+  assert.equal(me.item, 0)
+  assert.equal(me.boost, 1)
+  assert.equal(game.events.filter((e) => e.type === 'boost').length, 1)
+  h.tick()
+  assert.equal(game.events.filter((e) => e.type === 'boost').length, 0)
+  a.close()
+  b.close()
+})
+
+test('old clients are asked to reload before receiving the changed snapshot format', () => {
+  const h = harness()
+  for (const v of [1, undefined]) {
+    const ws = h.player('quick', { protocol: v })
+    assert.equal(ws.status, 4000)
+    assert.match(ws.reason, /Refresh/)
+  }
+  assert.equal(h.rooms.size, 0)
 })

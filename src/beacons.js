@@ -151,6 +151,7 @@ export function beacons(scene) {
       if (a.decoy) {
         layer.remove(a.decoy.root)
         a.decoy.dispose()
+        a.shade.dispose()
       }
       if (a.aura) {
         layer.remove(a.aura.root)
@@ -266,6 +267,7 @@ export function beacons(scene) {
             opacity: 0.59,
             depthWrite: false,
           })
+          o.shade = shade
           o.decoy.root.traverse((m) => {
             if (m.isMesh) m.material = shade
           })

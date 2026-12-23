@@ -55,9 +55,9 @@ body {
   background:
     linear-gradient(
       90deg,
-      #0e0a21ee 0%,
-      #130e27be 23%,
-      #150e2a44 45%,
+      #07172aef 0%,
+      #0b1934cf 23%,
+      #0c1a3844 45%,
       transparent 64%
     ),
     linear-gradient(
@@ -1026,5 +1026,84 @@ dialog:has(#atlas) .extra {
     font-size: 13px;
     padding: 4px 7px;
     margin-left: 4px;
+  }
+}
+
+kbd {
+  white-space: nowrap;
+}
+#touch button {
+  font-size: clamp(12px, 1.85vh, 15px);
+  padding: 3px;
+}
+.mapTitle {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  margin-right: 38px !important;
+}
+.mapTitle button {
+  font-size: 16px;
+  padding: 5px 11px;
+  color: var(--gold);
+  background: #ffffff14;
+}
+.mapTitle #zoomMap {
+  margin: 0;
+}
+.tabs.travel {
+  display: grid;
+  grid-template-columns: repeat(8, minmax(0, 1fr));
+  margin: 6px 0 0;
+  gap: 4px;
+}
+.tabs.travel button {
+  padding: 8px 1px;
+  white-space: nowrap;
+  font-size: clamp(12px, 1.35vw, 16px);
+}
+.tabs.travel button span {
+  color: var(--gold);
+}
+.tabs.travel button:hover span {
+  color: inherit;
+}
+@media (max-width: 890px) {
+  .tabs.travel {
+    grid-template-columns: repeat(4, minmax(0, 1fr));
+  }
+  dialog:has(#atlas) {
+    padding: 12px 10px;
+  }
+  .mapTitle {
+    gap: 5px;
+  }
+  .mapTitle button {
+    font-size: 13px;
+    padding: 5px;
+  }
+  .mapTitle span {
+    font-size: 21px;
+  }
+  #atlas {
+    max-height: max(160px, calc(96dvh - 250px));
+  }
+}
+
+#district {
+  display: block;
+  text-align: center;
+  white-space: normal;
+  width: 130%;
+  margin-left: -15%;
+  text-wrap: balance;
+  font-size: clamp(11px, 1.58vh, 16px);
+}
+@media (max-width: 650px) {
+  #district {
+    font-size: 10px;
+    white-space: normal;
+    width: 135%;
+    margin-left: -17.5%;
   }
 }

@@ -1,4 +1,6 @@
 import { dist } from './sim.js'
+// Version 2 adds packed traversal flags and distant-world coordinates.
+export const protocol = 2
 const q = (n, a = 10) => Math.round(n * a)
 export function encode(arena, id, last = new Map()) {
   const buf = new ArrayBuffer(1536),
@@ -8,6 +10,10 @@ export function encode(arena, id, last = new Map()) {
     short = (x) => {
       v.setInt16(n, x, true)
       n += 2
+    },
+    float = (x) => {
+      v.setFloat32(n, x, true)
+      n += 4
     }
   short(arena.tick)
   short(q(arena.ring.x))
@@ -22,6 +28,14 @@ export function encode(arena, id, last = new Map()) {
       (a.gliding ? 16 : 0) |
       (a.flame ? 32 : 0) |
       (a.trip ? 64 : 0)
+    // Actor indexes use five bits. The spare bits carry locomotion and
+    // select float X/Z for distant districts outside the decimeter grid.
+    const wide = [a.x, a.z, a.rope?.x, a.rope?.z].some(
+      (x) => Math.abs(x) > 3200,
+    )
+    const position = wide ? float : (x) => short(q(x))
+    const tag =
+      a.id | (a.climbing ? 32 : 0) | (a.swimming ? 64 : 0) | (wide ? 128 : 0)
     const flags =
       (a.ground ? 1 : 0) |
       (a.wall ? 2 : 0) |
@@ -33,6 +47,7 @@ export function encode(arena, id, last = new Map()) {
       !full &&
       a.id !== id &&
       prev.hp === a.hp &&
+      prev.tag === tag &&
       prev.info === info
     ) {
       const d = dist(a, me)
@@ -54,6 +69,7 @@ export function encode(arena, id, last = new Map()) {
     }
     last.set(a.id, {
       flags,
+      tag,
       info,
       x: q(a.x),
       y: q(a.y),
@@ -61,20 +77,20 @@ export function encode(arena, id, last = new Map()) {
       yaw: q(a.yaw, 20),
       hp: a.hp,
     })
-    byte(a.id)
+    byte(tag)
     byte(a.hp)
     byte(info)
     byte(flags)
-    short(q(a.x))
+    position(a.x)
     short(q(a.y))
-    short(q(a.z))
+    position(a.z)
     byte(q(a.yaw, 20))
     for (const k of ['vx', 'vy', 'vz'])
       byte(q(Math.min(63, Math.max(-63, a[k])), 2))
     if (a.rope) {
-      short(q(a.rope.x))
+      position(a.rope.x)
       short(q(a.rope.y))
-      short(q(a.rope.z))
+      position(a.rope.z)
       short(q(a.rope.len))
       byte(q(a.rope.age, 30))
     }
@@ -102,12 +118,20 @@ export function decode(buf, arena, id) {
     short = () => {
       n += 2
       return v.getInt16(n - 2, true)
+    },
+    float = () => {
+      n += 4
+      return v.getFloat32(n - 4, true)
     }
   arena.tick = short()
   arena.t = arena.tick / 30
   arena.ring = { x: short() / 10, z: short() / 10, r: short() / 10 }
   while (n < buf.byteLength) {
-    const a = arena.actors[byte()]
+    const tag = byte(),
+      a = arena.actors[tag & 31]
+    a.climbing = !!(tag & 32)
+    a.swimming = !!(tag & 64)
+    const position = tag & 128 ? float : () => short() / 10
     a.hp = byte()
     const info = byte()
     a.owner = info & 128 ? -1 : (info & 15) - 1
@@ -121,9 +145,9 @@ export function decode(buf, arena, id) {
     a.hit = f & 8 ? 0.14 : 0
     if (a.action !== f >> 4) a.anim = f >> 4 === 7 ? 0.62 : f >> 4 ? 0.33 : 0
     a.action = f >> 4
-    a.x = short() / 10
+    a.x = position()
     a.y = short() / 10
-    a.z = short() / 10
+    a.z = position()
     a.yaw = signed() / 20
     a.vx = signed() / 2
     a.vy = signed() / 2
@@ -131,9 +155,9 @@ export function decode(buf, arena, id) {
     a.rope =
       f & 4
         ? {
-            x: short() / 10,
+            x: position(),
             y: short() / 10,
-            z: short() / 10,
+            z: position(),
             len: short() / 10,
             age: byte() / 30,
           }

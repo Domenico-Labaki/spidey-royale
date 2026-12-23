@@ -2,41 +2,57 @@ import { districts } from './island.js'
 import { marks, tracked } from './discovery.js'
 import { friendly } from './sim.js'
 import { basemap, WIDTH, HEIGHT, OFFSET } from './cartography.js'
+import { drawDistricts } from './boroughs.js'
+import { boroughLabels } from './regions.js'
 let map
 export function atlas(canvas, game, me, yaw, large) {
   map ??= basemap(true)
   const c = canvas.getContext('2d'),
     w = canvas.width,
     r = game.ring,
-    s = w / (large ? (canvas.detail ? 920 : 5240) : 180)
+    full = large && canvas.city && !canvas.detail,
+    close = !large || canvas.detail,
+    cx = close ? me.x : full ? 1600 : 0,
+    cz = close ? me.z : full ? 1550 : -OFFSET,
+    span = large ? (canvas.detail ? 920 : full ? 12800 : 5240) : 180,
+    s = w / span
   c.save()
   c.clearRect(0, 0, w, w)
   c.translate(w / 2, w / 2)
   c.scale(s, s)
-  if (!large) {
-    c.rotate(-yaw)
-    c.translate(-me.x, -me.z)
-  }
-  if (large) {
-    if (canvas.detail) c.translate(-me.x, -me.z)
-    else c.translate(0, OFFSET)
-  }
+  if (!large) c.rotate(-yaw)
+  c.translate(-cx, -cz)
   c.fillStyle = '#163651'
-  c.fillRect(-4000, -6000, 8000, 10000)
+  c.fillRect(-12000, -12000, 24000, 24000)
   c.drawImage(map, -WIDTH / 2, -HEIGHT / 2 - OFFSET, WIDTH, HEIGHT)
+  drawDistricts(c, cx, cz, span / 2)
   if (game.mode !== 'roam') {
     c.fillStyle = '#d733614c'
     c.strokeStyle = '#ff7792'
     c.lineWidth = 3 / s
     c.beginPath()
-    c.rect(-4000, -6000, 8000, 10000)
+    c.rect(-12000, -12000, 24000, 24000)
     c.arc(r.x, r.z, r.r, 0, Math.PI * 2, true)
     c.fill('evenodd')
     c.beginPath()
     c.arc(r.x, r.z, r.r, 0, Math.PI * 2)
     c.stroke()
   }
-  if (large && !canvas.detail) {
+  if (full) {
+    c.textAlign = 'center'
+    c.lineJoin = 'round'
+    c.fillStyle = '#fff'
+    c.strokeStyle = '#172338'
+    c.lineWidth = 6 / s
+    c.font = '800 ' + 32 / s + 'px "Barlow Condensed"'
+    for (const [name, x, z] of boroughLabels) {
+      const xx = name === 'Manhattan' ? -850 : x
+      c.strokeText(name.toUpperCase(), xx, z)
+      c.fillText(name.toUpperCase(), xx, z)
+    }
+    c.fillStyle = '#9cd6f9'
+    c.fillText('↖ N', 5120, -3120)
+  } else if (large && !canvas.detail) {
     c.font = '800 111px "Barlow Condensed"'
     c.textAlign = 'center'
     c.fillStyle = '#fff'
@@ -105,6 +121,7 @@ export function atlas(canvas, game, me, yaw, large) {
     ...items.filter((m) => m !== goal),
     ...(goal ? [goal] : []),
   ]) {
+    if (full && m !== goal) continue
     const size = (m === goal ? 13 : m.kind === 'cache' ? 6 : 9) / s
     c.save()
     c.translate(m.x, m.z)

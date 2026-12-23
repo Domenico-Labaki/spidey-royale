@@ -14,7 +14,7 @@ import {
   trigger,
   visit,
 } from '../src/discovery.js'
-import { controls, decode, encode } from '../src/wire.js'
+import { protocol, controls, decode, encode } from '../src/wire.js'
 import { createHost } from '../server/host.js'
 
 const players = [
@@ -343,6 +343,7 @@ test('the host transmits the use input and job mutations once to each peer, with
       Buffer.from(
         JSON.stringify({
           ...msg,
+          protocol,
           guest: '00000000-0000-4000-8000-00000000000' + i,
         }),
       ),

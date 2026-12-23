@@ -11,26 +11,31 @@ A rooftop battle royale inspired by the GIN 421 Night Shift lab. Set a callsign 
 - **Solo** runs a practice match against bots on your device. Toggle Free roam for a peaceful flight and travel shortcuts on the map.
 - The last surviving fighter wins. Stay within the shrinking ring. Gold bandits remain in battle even when bot fill is off. Defeat each one yourself, then recruit within 15 m. There is no crew size limit. A knockout by a crew member does not earn another recruit.
 
-## Controls
+## Keyboard-first controls
 
-| Action | Keyboard and mouse | Gamepad |
+Choose a fighter with the left and right arrows and a mode with up and down. Press Enter to play. The camera follows your movement. The arrow keys also let you look around during play.
+
+| Action | Keyboard | Gamepad |
 | --- | --- | --- |
-| Move and look | WASD and mouse or arrows | Left and right sticks |
-| Swing or glide | Hold Space or right mouse | Hold RT |
-| Jump or air dash | Shift | A |
-| Dive | V | LT |
-| Strike, launch, ranged attack | Z or left mouse, X, C | X, Y, LB |
-| Perfect dodge | F | B |
-| Signature | Q | D-pad up |
-| Recruit or interact | E | RB |
-| Change objective | T | D-pad right |
-| Use power | R | D-pad down |
-| Map and zoom | M or Tab, then click or scroll | View, then select Zoom |
-| Move list and menu | B and Esc | Menu |
+| Move, steer, swim | WASD | Left stick |
+| Swing or glide | Hold Space, steer with A and D | Hold RT |
+| Jump or air dash | Tap Shift | A |
+| Climb | Hold W + Shift against a wall | Hold A into the wall |
+| Dive | Shift + S | LT |
+| Strike or launch | J or K | X or Y |
+| Ranged move or signature | Shift + J or Shift + K | LB or D-pad up |
+| Interact, recruit or spend a power | E | RB to interact, D-pad down for power |
+| Dodge | Shift + E | B |
+| Map and objectives | M, then E to cycle | View, D-pad right |
+| Move list and menu | Esc | Menu |
 
-Build momentum on the downswing and release for lift. Moving into a wall makes your fighter climb. Try **X Z Z X** to launch, chase and slam. Every fighter starts with all 22 sequences unlocked. Open the move list to see what each input does with your current fighter.
+Hold Space to catch a roof and build momentum. Release as you rise to gain height. Move into water to swim. Hold Space while swimming for more speed or tap Shift to leap out. Hold J for assisted strikes. Try **K J J K** to launch, chase and slam. Every fighter has 22 unlocked sequences. Use the move list to see how each sequence works for your fighter.
 
-## Explore Manhattan
+## Explore New York
+
+Select **Solo** and enable **Free roam**. Open the map with M. Use the numbered shortcuts 1–8 for fast travel, or Tab and Enter to select a map control. Switch between Manhattan, the five boroughs and a close view. Fast travel is disabled in competitive play.
+
+The battle ring, starting positions and city activities are centered on Manhattan. A Web Worker draws nearby neighborhoods as you move through the other boroughs. The server loads collision data for active rooms. An initial visit may briefly show loading while the browser fetches that area.
 
 Pass two gates and beat the other route to the finish. Raid the stronghold by defeating its three guards and reaching the locker. Strike the flying courier and catch its falling parcel. Follow rooftop beacons to hidden caches. A signal cache appears after 35 seconds.
 
@@ -54,4 +59,4 @@ Set `DATABASE_URL` only on the server for optional Neon scoring. Match results u
 
 An unofficial fan project. The character designs draw on supplied reference pictures. The game uses custom costumes, animation, shaders, effects and synthesized audio. No commercial game files are included. The characters belong to their respective rights holders. No endorsement is implied.
 
-The compressed Manhattan map uses simplified NYC Open Data geometry. See [city sources](public/notices/City.txt), [CC0 anatomy sources](public/notices/Anatomy.txt) and [third-party notices](public/notices).
+The five-borough map uses simplified NYC Open Data geography rotated to align with Manhattan avenues. Horizontal distances are compressed to about 21% of real scale and heights to about 53%. Manhattan groups some adjacent footprints. The other boroughs use 191 streamed tiles with 865,164 additional footprints. Small outbuildings are omitted. Facades, vehicles, road markings, bridge geometry, vegetation and water reflections are stylized. Neighborhood names use approximate statistical areas outside Manhattan. See [city sources](public/notices/City.txt), [CC0 anatomy sources](public/notices/Anatomy.txt) and [third-party notices](public/notices).

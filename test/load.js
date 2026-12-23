@@ -1,5 +1,5 @@
 import WebSocket from 'ws'
-import { controls, decode } from '../src/wire.js'
+import { protocol, controls, decode } from '../src/wire.js'
 import { Arena } from '../src/sim.js'
 import { randomUUID } from 'node:crypto'
 import assert from 'node:assert/strict'
@@ -47,6 +47,7 @@ function join(code) {
     ws.send(
       JSON.stringify({
         name: 'Test ' + i,
+        protocol,
         guest: randomUUID(),
         k: i % 4,
         fill: process.argv[4] !== 'off',

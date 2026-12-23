@@ -11,7 +11,7 @@ for(const fill of [true,false])test('two humans with bot fill '+fill,()=>{
  const prev=new Map()
  for(let i=0;i<300;i++){
  game.step([{mask:17,yaw:0}])
- if(i%3===2){decode(encode(game,0,prev).buffer,replica,0);assert.ok(dist(game.actors[0],replica.actors[0])<.05)}
+ if(i%3===2){decode(encode(game,0,prev).slice().buffer,replica,0);assert.ok(dist(game.actors[0],replica.actors[0])<.05)}
  }
 })
 test('all combos resolve and have distinct fighter titles',()=>{

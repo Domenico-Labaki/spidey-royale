@@ -1,0 +1,29 @@
+{
+  "name": "spidey-royale",
+  "private": true,
+  "version": "0.1.0",
+  "type": "module",
+  "engines": {
+    "node": ">=22"
+  },
+  "scripts": {
+    "dev": "vite",
+    "start": "node server/main.js",
+    "build": "vite build --base=./",
+    "test": "node --test test/*.test.js",
+    "bench": "node test/load.js"
+  },
+  "dependencies": {
+    "@neondatabase/serverless": "^1.2.2",
+    "three": "^0.188.0",
+    "ws": "^8.23.4"
+  },
+  "devDependencies": {
+    "@fontsource/anton": "^5.3.1",
+    "@fontsource/barlow": "^5.3.1",
+    "@fontsource/barlow-condensed": "^5.3.1",
+    "playwright": "^1.66.1",
+    "prettier": "^3.10.3",
+    "vite": "^8.4.5"
+  }
+}

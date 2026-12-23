@@ -1,0 +1,47 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1,user-scalable=no,viewport-fit=cover">
+<meta name="theme-color" content="#140f28"><title>Spidey Royale • Night Shift</title>
+<link rel="icon" href="./mark.svg">
+</head>
+<body>
+<canvas id="world"></canvas><canvas id="effects"></canvas><div id="vignette"></div>
+<main id="home">
+<header>
+ <div class="brand"><img src="./mark.svg" alt=""> NIGHT SHIFT <span class="tag">NYC</span></div>
+ <nav><button data-go="moves">Move list</button><button data-go="help">Controls</button><button data-go="records">Leaderboard</button>
+ <button id="sound" class="icon" title="Toggle sound" aria-label="Toggle sound"><svg viewBox="0 0 24 24"><path d="M3 9h4l5-5v16l-5-5H3zM16 8q4 4 0 8M19 5q7 7 0 14"/></svg></button>
+ <button id="full" class="icon" title="Fullscreen" aria-label="Fullscreen"><svg viewBox="0 0 24 24"><path d="M4 9V4H9M15 4h5v5M20 15v5h-5M9 20H4v-5"/></svg></button></nav>
+</header>
+<section id="choose">
+ <div class="eyebrow"><b></b> 2–10 PLAYER BATTLE ROYALE</div>
+ <h1><span>SPIDEY</span><span>ROYALE</span></h1>
+ <div class="panel">
+  <label class="name"><span>CALLSIGN</span><input id="name" maxlength="16" placeholder="Enter a name" autocomplete="off" spellcheck="false"><svg viewBox="0 0 24 24"><path d="m4 16 12-12 4 4L8 20H4zM14 6l4 4"/></svg></label>
+  <div class="tabs" id="modes"><button class="active" data-mode="quick">Quick play</button><button data-mode="private">Private</button><button data-mode="solo">Solo</button></div>
+  <div id="fillrow"><label class="switch"><input type="checkbox" id="fill" checked><i></i>Fill with bots</label><span id="sub">2–10 players</span></div>
+  <div id="soloRow" hidden><label class="switch"><input type="checkbox" id="roam"><i></i>Free roam</label><span>Offline</span></div>
+  <button id="play" class="cta">Find match</button>
+  <button id="join" hidden>Join with room code</button>
+ </div>
+</section>
+<section id="hero">
+ <div class="heroes"><button id="prev" aria-label="Previous fighter">‹</button><div><div id="role"></div><strong id="fighter"></strong></div><button id="next" aria-label="Next fighter">›</button></div>
+ <div class="dots"><i></i><i></i><i></i><i></i></div>
+</section>
+<footer><span>01 / MANHATTAN</span><span id="footerText">SWING &nbsp; • &nbsp; STRIKE &nbsp; • &nbsp; SURVIVE</span></footer>
+</main>
+<div id="hud" hidden>
+ <div class="meter"><div><strong id="who"></strong> <b id="hp"></b></div><div class="track"><i id="life"></i></div><div class="track small"><i id="charge"></i></div><small id="ability"></small></div>
+ <div class="status"><b id="alive"></b><span id="count"></span><button id="pause">II</button></div>
+ <div id="zone"></div><div id="toast"></div><div id="danger"></div>
+ <button id="mini"><canvas width="340" height="340" id="radar"></canvas><span id="district"></span></button>
+ <div id="hint"></div><div id="damage"></div>
+ <div id="touch"><div id="stick"><i></i></div><button data-key="Z">Z</button><button data-key="X">X</button><button data-key="C">C</button><button data-key="Space">Swing</button><button data-key="Shift">Dash</button><button data-key="Q">Q</button><button data-key="E">E</button><button data-key="F">F</button></div>
+</div>
+<dialog id="dialog"><button class="close" aria-label="Close">×</button><div id="content"></div></dialog>
+<aside id="notice" hidden></aside>
+<div id="loading">Loading the skyline…</div>
+<script type="module" src="./src/main.js"></script>
+</body></html>

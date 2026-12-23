@@ -1,0 +1,4 @@
+Anatomy and bone weights are derived from MPFB / MakeHuman CC0 core assets.
+https://www.makehumancommunity.org/about/license.html
+https://github.com/makehumancommunity/mpfb2/tree/30c159e4632ce72a6c0c6ec9650987cf432608cc/src/mpfb/data
+Assets used include base.obj, macrodetail adult morphs, rig.game_engine.json, and weights.game_engine.json. The game uses its own binary mesh conversion, animation, costumes, and shaders.

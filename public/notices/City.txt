@@ -1,0 +1,12 @@
+Spidey Royale uses a simplified, compressed interpretation of New York City Open Data. Source data retrieved 23 December 2026.
+
+Building footprints and roof heights
+https://data.cityofnewyork.us/d/5zhs-2jue
+Street centerlines
+https://data.cityofnewyork.us/d/inkn-q76z
+Shorelines
+https://data.cityofnewyork.us/d/gthc-hcne
+Parks Properties
+https://data.cityofnewyork.us/d/enfh-gkve
+
+The City of New York does not sponsor this project. Geometry is simplified for gameplay. This map is unsuitable for navigation.

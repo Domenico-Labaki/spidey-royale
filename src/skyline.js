@@ -1,5 +1,6 @@
 import * as T from 'three'
 import { blocks } from './island.js'
+import { shopSpan, wallWinding } from './facades.js'
 import { sunlight } from './daylight.js'
 
 // Standalone atlas for the shop windows on the lower levels. Original storefronts
@@ -112,14 +113,14 @@ export function skyline(scene, wall, shadow) {
     s.uniforms.shopMap = { value: shopMap }
     s.uniforms.shadeMap = { value: shadow }
     s.vertexShader =
-      'attribute float tile; varying float style; varying vec3 world;\n' +
+      'attribute float tile, frontage; varying float storefront; varying float style; varying vec3 world;\n' +
       s.vertexShader.replace(
         '#include <uv_vertex>',
-        '#include <uv_vertex>\n style=tile;world=position;',
+        '#include <uv_vertex>\n style=tile;storefront=frontage;world=position;',
       )
     s.fragmentShader =
       sunlight +
-      'uniform sampler2D shopMap; varying float style; varying vec3 world;\n' +
+      'uniform sampler2D shopMap; varying float storefront; varying float style; varying vec3 world;\n' +
       s.fragmentShader.replace(
         '#include <map_fragment>',
         `
@@ -153,10 +154,10 @@ export function skyline(scene, wall, shadow) {
       glint+=vec3(.7,.61,.47)*pow(spec,96.)*proximity;
     }
     surface+=glass*glint;
-    if(world.y<2.92){
-      float shop=mod(id*3.+floor(vMapUv.y*2.+.0005)+floor(vMapUv.x*2.),12.);
+    if(world.y<2.92 && storefront>=0.){
+      float shop=mod(id*3.+floor(vMapUv.y*2.+.0005)+floor(storefront),15.);
       if(shop<8.){
-       vec2 scroll=vec2(fract(vMapUv.x*2.),world.y/2.92);
+       vec2 scroll=vec2(fract(storefront),world.y/2.92);
        vec2 uvShop=(vec2(mod(shop,2.),3.-floor(shop/2.))+.005+.99*scroll)/vec2(2.,4.);
        surface=texture2D(shopMap,uvShop).rgb*1.34;
       }
@@ -187,23 +188,20 @@ export function skyline(scene, wall, shadow) {
     const v = [],
       uv = [],
       tile = [],
+      frontage = [],
       color = [],
       ix = []
     function pt(x, y, z, u, w, k, c) {
       v.push(x, y, z)
       uv.push(u, w)
       tile.push(k)
+      frontage.push(shopSpan(u))
       color.push(...c)
     }
     for (const b of group) {
       const { p, h } = b,
         style = b.landmark === 'One World Trade' ? 1 : b.landmark ? 0 : b.style
-      let winding = 0
-      for (let i = 0; i < p.length; i += 2) {
-        const j = (i + 2) % p.length
-        winding += p[i] * p[j + 1] - p[j] * p[i + 1]
-      }
-      const direction = Math.sign(winding)
+      const direction = wallWinding(p)
       const shade = 0.9 + 0.14 * Math.sin(27 * b.x + 11 * b.z)
       const shape = []
       // Landmark tops use setbacks; the full ground footprint remains unchanged.
@@ -295,6 +293,7 @@ export function skyline(scene, wall, shadow) {
       ['color', color, 3],
     ])
       geo.setAttribute(k, new T.Float32BufferAttribute(data, d))
+    geo.setAttribute('frontage', new T.Int8BufferAttribute(frontage, 1))
     geo.setIndex(ix)
     const m = new T.Mesh(geo, mat)
     m.matrixAutoUpdate = false

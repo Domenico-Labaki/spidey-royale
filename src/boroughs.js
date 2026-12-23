@@ -1,4 +1,5 @@
 import * as T from 'three'
+import { shopSpan, wallWinding } from './facades.js'
 import { mountRegion, inside } from './island.js'
 import { regionSize, nearby, readRegion } from './regions.js'
 
@@ -149,16 +150,19 @@ function makeSector(group, material) {
   const xyz = [],
     uv = [],
     tile = [],
+    frontage = [],
     color = [],
     ix = []
   function pt(x, y, z, u, v, k, tint) {
     xyz.push(x, y, z)
     uv.push(u, v)
     tile.push(k)
+    frontage.push(shopSpan(u))
     color.push(tint, tint, tint * 0.98)
   }
   for (const { p, h, style, z } of group) {
-    const n = p.length
+    const n = p.length,
+      reverse = wallWinding(p) > 0
     const off = (Math.abs(Math.ceil(z)) % 6) * 0.5
     const path = []
     for (let i = 0; i < n; i += 2) {
@@ -176,8 +180,8 @@ function makeSector(group, material) {
         base = tile.length
       for (const y of [0, h]) {
         const v = (y - 2.92) / 32 + off
-        pt(ax, y, az, 0, v, style, tint)
-        pt(bx, y, bz, u, v, style, tint)
+        pt(ax, y, az, reverse ? u : 0, v, style, tint)
+        pt(bx, y, bz, reverse ? 0 : u, v, style, tint)
       }
       ix.push(base, base + 1, base + 2, base + 2, base + 1, base + 3)
       path.push(new T.Vector2(ax, az))
@@ -195,6 +199,7 @@ function makeSector(group, material) {
     ['color', color, 3],
   ])
     g.setAttribute(name, new T.Float32BufferAttribute(a, n))
+  g.setAttribute('frontage', new T.Int8BufferAttribute(frontage, 1))
   g.setIndex(ix)
   g.computeBoundingSphere()
   return new T.Mesh(g, material)

@@ -1,4 +1,5 @@
 import { test } from 'node:test'
+import { wallWinding, shopSpan } from '../src/facades.js'
 import assert from 'node:assert/strict'
 import { readFileSync } from 'node:fs'
 import {
@@ -128,4 +129,14 @@ test('a streamed roof remains active for all rooms until the last user leaves', 
   rooms.delete(2)
   refresh()
   assert.equal(floor(p.x, p.z), 0)
+})
+
+test('facades face outward and use full signs at either polygon winding', () => {
+  assert.equal(wallWinding([0, 0, 1, 0, 1, 1, 0, 1]), 1)
+  assert.equal(wallWinding([0, 0, 0, 1, 1, 1, 1, 0]), -1)
+  assert.equal(shopSpan(0.125), -1)
+  for (let n = 3; n < 90; n++) {
+    assert.ok(Number.isInteger(shopSpan(n / 8)))
+    assert.ok(shopSpan(n / 8) > 0)
+  }
 })

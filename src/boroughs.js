@@ -36,7 +36,8 @@ function paintNext() {
     paintNext()
   }
   const fallback = () => {
-    painter?.terminate()
+    // false means an earlier tile already disabled worker rendering.
+    if (painter) painter.terminate()
     painter = false
     tile.bytes = null
     setTimeout(

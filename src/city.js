@@ -480,7 +480,7 @@ export function city(scene) {
     updateWater(t, focus)
     updateSky(t, cam)
     updateStreets(t, cam, frustum)
-    updateOuter(cam)
+    updateOuter(cam,!focus)
   }
 }
 const billboard = new T.PlaneGeometry()

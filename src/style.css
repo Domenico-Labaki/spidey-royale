@@ -1107,3 +1107,42 @@ kbd {
     margin-left: -17.5%;
   }
 }
+
+#loading {
+  background: radial-gradient(ellipse at 60% 8%, #224974, #101e37 56%, #0a1022);
+  text-align: center;
+  gap: 18px;
+}
+#loading div,
+#loading small {
+  font: 800 16px var(--display);
+  letter-spacing: 0.16em;
+}
+#loading img {
+  height: 28px;
+  vertical-align: middle;
+  margin-right: 5px;
+}
+#loading strong {
+  font: 400 clamp(32px, 9vw, 86px)/1 var(--bold);
+  color: white;
+  transform: skew(-10deg);
+  letter-spacing: -0.02em;
+}
+#loading strong span {
+  color: var(--gold);
+}
+#loading small {
+  color: #dceafa;
+}
+#loading progress {
+  width: 100%;
+  accent-color: var(--gold);
+  height: 7px;
+}
+#reloadGame {
+  background: var(--gold);
+  color: #101833;
+  padding: 10px 16px;
+  justify-self: center;
+}

@@ -1,9 +1,10 @@
 import * as T from 'three'
 import { shopSpan, wallWinding } from './facades.js'
 import { mountRegion, inside } from './island.js'
-import { regionSize, nearby, readRegion } from './regions.js'
+import { regionSize, nearby, readRegion, outerShore, lakes } from './regions.js'
 
-import { districtCanvas, coastPaths } from './tile-paint.js'
+import { districtCanvas, coastPaths, initShore } from './tile-paint.js'
+initShore(outerShore, lakes)
 
 const tiles = new Map(),
   pending = new Map(),
@@ -52,10 +53,13 @@ function paintNext() {
     return
   }
   try {
-    if (!painter)
+    if (!painter) {
       painter = new Worker(new URL('./tile-worker.js', import.meta.url), {
         type: 'module',
       })
+      // Reuse downloaded coast data instead of bundling a second copy.
+      painter.postMessage({ outerShore, lakes })
+    }
     painter.onerror = fallback
     painter.onmessage = ({ data }) => finish(data.ground, data.radar)
     const { x, z, key, bytes } = tile
@@ -80,10 +84,13 @@ function paint(tile, urgent = false) {
   paintNext()
   return tile.painted
 }
-function load(a) {
+function load(a, urgent = false) {
   if (tiles.has(a.key)) return Promise.resolve(tiles.get(a.key))
   if (pending.has(a.key)) return pending.get(a.key)
-  const work = fetch(import.meta.env.BASE_URL + 'nyc/' + a.key + '.bin')
+  const work = fetch(import.meta.env.BASE_URL + 'nyc/' + a.key + '.bin', {
+    priority: urgent ? 'high' : 'low',
+    signal: AbortSignal.timeout(90000),
+  })
     .then((res) => {
       if (!res.ok) throw Error('Map tile unavailable')
       return res.arrayBuffer()
@@ -107,7 +114,7 @@ function load(a) {
 
 export async function readyDistrict(x, z) {
   const near = nearby(x, z, 52)
-  const landed = await Promise.all(near.map(load))
+  const landed = await Promise.all(near.map((a) => load(a, true)))
   await Promise.all(landed.map((tile) => paint(tile, true)))
   const buildings = near.flatMap((r) => tiles.get(r.key).buildings)
   let best = null,
@@ -124,6 +131,7 @@ export async function readyDistrict(x, z) {
 }
 
 const outline = new Image()
+outline.fetchPriority = 'low'
 outline.src = import.meta.env.BASE_URL + 'nyc/boroughs.webp'
 export function drawDistricts(c, x, z, r) {
   if (outline.complete && outline.naturalWidth)
@@ -265,21 +273,33 @@ export function outerCity(scene, material, streets) {
   let lastX = Infinity,
     lastZ = Infinity,
     nextCheck = 0
-  return (cam) => {
+  return (cam, menu) => {
     const { x, z } = cam.position
     const now = performance.now()
     if (Math.abs(x - lastX) + Math.abs(z - lastZ) > 42 || now >= nextCheck) {
       lastX = x
       lastZ = z
       nextCheck = now + 1800
-      const target = nearby(x, z, 660).sort(
+      // Reserve bandwidth for a selected destination. The fixed menu camera
+      // looks down Manhattan and can reuse the two nearest waterfront tiles.
+      const target = nearby(x, z, menu ? 305 : 660).sort(
         (a, b) =>
           Math.hypot(a.x + 256 - x, a.z + 256 - z) -
           Math.hypot(b.x + 256 - x, b.z + 256 - z),
       )
       for (const a of target) {
-        if ((retry.get(a.key) || 0) > now) continue
-        load(a).catch(() => {})
+        if (
+          tiles.has(a.key) ||
+          pending.has(a.key) ||
+          (retry.get(a.key) || 0) > now
+        )
+          continue
+        if (pending.size >= 3) break
+        load(a)
+          .catch(() => {})
+          .finally(() => {
+            nextCheck = 0
+          })
       }
       for (const t of tiles.values())
         if (Math.abs(x - t.x - 256) > 1130 || Math.abs(z - t.z - 256) > 1130)

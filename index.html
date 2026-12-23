@@ -7,6 +7,7 @@
       content="width=device-width,initial-scale=1,user-scalable=no,viewport-fit=cover"
     />
     <meta name="theme-color" content="#140f28" />
+    <link rel="preload" href="./suit.bin" as="fetch" crossorigin />
     <title>Spidey Royale • Night Shift</title>
     <link rel="icon" href="./mark.svg" />
   </head>
@@ -133,7 +134,53 @@
       <div id="content"></div>
     </dialog>
     <aside id="notice" hidden></aside>
-    <div id="loading">Loading the skyline…</div>
+    <div id="loading" role="status">
+      <div><img src="./mark.svg" alt="" /> Night Shift</div>
+      <strong>Spidey <span>Royale</span></strong>
+      <small id="loading-label">Loading the skyline…</small>
+      <progress aria-label="Downloading the game"></progress>
+      <button id="reloadGame" hidden>Retry</button>
+    </div>
+    <script>
+      {
+        const panel = document.getElementById('loading')
+        const meter = panel.querySelector('progress')
+        const retry = document.getElementById('reloadGame')
+        const label = document.getElementById('loading-label')
+        const resources = [
+          ...document.querySelectorAll(
+            'link[rel=modulepreload],link[rel=preload][as=fetch],script[type=module][src]',
+          ),
+        ].map((e) => e.href || e.src)
+        const update = () => {
+          if (panel.hidden) return
+          const done = resources.filter(
+            (url) => performance.getEntriesByName(url).length,
+          ).length
+          if (done && resources.length > 1) {
+            meter.max = resources.length + 1
+            meter.value = done
+            label.textContent =
+              done === resources.length
+                ? 'Preparing the city…'
+                : 'Loading the city · ' + done + ' / ' + resources.length
+          }
+          setTimeout(update, 250)
+        }
+        retry.onclick = () => location.reload()
+        setTimeout(() => {
+          if (!panel.hidden) retry.hidden = false
+        }, 18000)
+        addEventListener(
+          'error',
+          () => {
+            if (!panel.hidden) retry.hidden = false
+          },
+          true,
+        )
+        update()
+      }
+    </script>
     <script type="module" src="./src/main.js"></script>
   </body>
 </html>

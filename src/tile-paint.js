@@ -1,4 +1,4 @@
-import { outerShore, lakes, regionSize as D } from './regions.js'
+import { regionSize as D } from './tile-format.js'
 function pathBounds(p) {
   const path = new Path2D()
   let l = Infinity,
@@ -17,8 +17,12 @@ function pathBounds(p) {
   path.closePath()
   return { path, l, t, r, b }
 }
-export const coastPaths = outerShore.map(pathBounds),
+export let coastPaths
+let lakePaths
+export function initShore(outerShore, lakes) {
+  coastPaths = outerShore.map(pathBounds)
   lakePaths = lakes.map(pathBounds)
+}
 function loops(c, p) {
   c.moveTo(p[0], p[1])
   for (let i = 2; i < p.length; i += 2) c.lineTo(p[i], p[i + 1])

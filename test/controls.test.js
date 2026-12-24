@@ -1,6 +1,6 @@
 import { test } from 'node:test'
 import assert from 'node:assert/strict'
-import { keyboard, moveKeys } from '../src/controls.js'
+import { keyboard, moveKeys, inputCadence } from '../src/controls.js'
 import { heroes, chains, buttons } from '../src/fighters.js'
 import { Arena, integrate, interaction, waterline } from '../src/sim.js'
 import { start, battery, land, floor } from '../src/island.js'
@@ -194,4 +194,17 @@ test('distant float coordinates and traversal poses round-trip alongside compact
     assert.ok(Math.abs(value - expected) < 0.001)
   assert.ok(q.swimming && q.y === waterline && r.climbing && r.wall)
   assert.deepEqual(copy.ring, g.ring)
+})
+
+test('steady controls send at 10 Hz but frequent re-grapples and strikes send immediately', () => {
+  const send = inputCadence()
+  const held = { mask: buttons.Space, tap: 0 }
+  const packets = Array.from({ length: 30 }, () => send(held))
+  assert.equal(packets.filter(Boolean).length, 10)
+  assert.equal(send({ mask: 0, tap: 0 }), true)
+  assert.equal(send(held), true)
+  assert.equal(send(held), false)
+  assert.equal(send({ ...held, tap: buttons.Space }), true)
+  assert.equal(send({ ...held, tap: buttons.Z }), true)
+  assert.equal(send({ ...held, tap: buttons.Z }), true)
 })

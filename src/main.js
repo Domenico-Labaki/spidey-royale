@@ -12,7 +12,7 @@ import {
 } from './fighters.js'
 import { Arena, interaction, integrate, dist } from './sim.js'
 import { actions, presets, savedLayout, rebind } from './layout.js'
-import { keyboard, moveKeys, cameraKeys } from './controls.js'
+import { keyboard, moveKeys, cameraKeys, inputCadence } from './controls.js'
 import { syncJobs, powers, marks, tracked, jobKinds } from './discovery.js'
 import { controls, decode, protocol, movementHistory } from './wire.js'
 import { stops } from './regions.js'
@@ -115,6 +115,7 @@ let layout = savedLayout(localStorage.srKeyboard),
   keysHeld = keyboard(layout)
 const lookKeys = cameraKeys()
 const prediction = movementHistory()
+let sendInput = inputCadence()
 let manualUntil = 0,
   targetUntil = 0,
   focusId = -1
@@ -618,6 +619,7 @@ function play(g, i = 0, online = false) {
   radarAt = 0
   lastInput = 0
   prediction.reset()
+  sendInput = inputCadence()
   const a = g.actors[id]
   yaw = a.yaw
   pitch = 0.12
@@ -1422,16 +1424,18 @@ function loop(now) {
       accum -= 1 / 30
       const prev = !!a.rope
       if (net) {
-        // Send and predict on the very same 30 Hz simulation step, including
-        // fast release + re-press pairs captured between rendered frames.
+        // Predict every simulation step. A changed button goes out on this
+        // very tick, including release + re-press between rendered frames.
         if (
           socket?.readyState === 1 &&
           socket.bufferedAmount < 2400 &&
           (a.hp || now - lastInput >= 500)
         ) {
           const frame = prediction.record(controlsNow)
-          socket.send(controls(frame))
-          lastInput = now
+          if (!a.hp || sendInput(frame)) {
+            socket.send(controls(frame))
+            lastInput = now
+          }
         }
         if (a.hp && !a.onFerry) integrate(a, controlsNow)
         for (const other of game.actors)

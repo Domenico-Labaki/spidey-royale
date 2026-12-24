@@ -125,3 +125,17 @@ export function cameraKeys() {
     },
   }
 }
+
+// The host holds the last mask between packets. Match the snapshot cadence
+// for continuous steering, but send every changed button on its own tick.
+export function inputCadence() {
+  let previous = -1
+  let ticks = 0
+  return ({ mask, tap }) => {
+    ticks++
+    if (!tap && mask === previous && ticks < 3) return false
+    previous = mask
+    ticks = 0
+    return true
+  }
+}

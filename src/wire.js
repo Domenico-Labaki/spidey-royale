@@ -1,6 +1,6 @@
 import { dist } from './sim.js'
-// Version 2 adds packed traversal flags and distant-world coordinates.
-export const protocol = 2
+// Version 3 keeps predicted movement in sync with the new server physics.
+export const protocol = 3
 const q = (n, a = 10) => Math.round(n * a)
 export function encode(arena, id, last = new Map()) {
   const buf = new ArrayBuffer(1536),

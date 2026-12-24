@@ -5,7 +5,8 @@ import './style.css'
 import { view } from './view.js'
 import { heroes, chains, buttons, moveDescription } from './fighters.js'
 import { Arena, interaction, integrate, dist } from './sim.js'
-import { keyboard, isPlayKey, moveKeys, followYaw } from './controls.js'
+import { actions, presets, savedLayout, rebind } from './layout.js'
+import { keyboard, moveKeys, followYaw } from './controls.js'
 import { syncJobs, powers, marks, tracked, jobKinds } from './discovery.js'
 import { controls, decode, protocol } from './wire.js'
 import { stops } from './regions.js'
@@ -28,7 +29,50 @@ $('prev').onclick = () => selectHero(hero - 1)
 $('next').onclick = () => selectHero(hero + 1)
 $('name').value =
   localStorage.callsign || 'Rookie' + Math.floor(100 + Math.random() * 900)
-$('loading').hidden = true
+$('loading').ready()
+if (
+  import.meta.env.PROD &&
+  location.protocol !== 'file:' &&
+  'serviceWorker' in navigator
+) {
+  // The first few district requests can precede the worker taking control.
+  // Replay just those completed URLs from the HTTP cache on first install.
+  if (!navigator.serviceWorker.controller && 'PerformanceObserver' in window) {
+    const districtRoot = new URL('./nyc/', document.baseURI).href
+    const early = new Set()
+    const capture = (entries) => {
+      for (const r of entries)
+        if (
+          r.name.startsWith(districtRoot) &&
+          !r.workerStart &&
+          !early.has(r.name)
+        ) {
+          early.add(r.name)
+          if (navigator.serviceWorker.controller) warm(r.name)
+        }
+    }
+    const warm = (url) =>
+      fetch(url, { cache: 'force-cache', priority: 'low' }).catch(() => {})
+    const observer = new PerformanceObserver((list) =>
+      capture(list.getEntries()),
+    )
+    observer.observe({ entryTypes: ['resource'] })
+    capture(performance.getEntriesByType('resource'))
+    navigator.serviceWorker.addEventListener(
+      'controllerchange',
+      () => {
+        early.forEach(warm)
+        setTimeout(() => observer.disconnect(), 90000)
+      },
+      { once: true },
+    )
+  }
+  navigator.serviceWorker
+    .register('./sw.js', { updateViaCache: 'none' })
+    .catch(() => {
+      // Play normally on storage-restricted browsers.
+    })
+}
 import { atlas } from './atlas.js'
 import { sound, toggle, muted, enable, wind } from './sound.js'
 const dialog = $('dialog'),
@@ -61,8 +105,8 @@ let padMask = 0,
   eliminatedAt = 0,
   chargeReady = false,
   previousPad = 0
-const arrows = new Set(),
-  keysHeld = keyboard()
+let layout = savedLayout(localStorage.srKeyboard),
+  keysHeld = keyboard(layout)
 let manualUntil = 0,
   targetUntil = 0,
   focusId = -1
@@ -110,6 +154,7 @@ function sequence(s, n = hero) {
     s,
     usingPad ? 'pad' : primary.matches ? 'touch' : 'keyboard',
     n,
+    layout,
   )
 }
 const keys = (s, n) =>
@@ -160,7 +205,6 @@ for (const b of document.querySelectorAll('[data-mode]'))
   b.onclick = () => changeMode(b.dataset.mode)
 function resetKeys() {
   input = tap = padMask = 0
-  arrows.clear()
   keysHeld.reset()
   if ($('stick')) $('stick').firstElementChild.style.transform = ''
   wind()
@@ -231,44 +275,85 @@ function moves(n = hero) {
   for (const b of content.querySelectorAll('[data-tab]'))
     b.onclick = () => moves(+b.dataset.tab)
 }
+let editing = ''
+function applyLayout(next, focusSelector) {
+  layout = next
+  localStorage.srKeyboard = JSON.stringify(layout)
+  keysHeld = keyboard(layout)
+  help()
+  content.querySelector(focusSelector)?.focus({ preventScroll: true })
+}
+function captureKey(e) {
+  if (!editing || modal !== 'help') return false
+  if (e.code === 'Tab') {
+    help()
+    return true
+  }
+  e.preventDefault()
+  if (e.repeat) return true
+  const key = e.code.replace(/^Key/, '')
+  const next = rebind(layout, editing, key)
+  if (e.code === 'Escape') help()
+  else if (next) applyLayout(next, '[data-bind="' + editing + '"]')
+  else
+    $('keyNote').textContent =
+      'Use a letter other than W, A, S or D. Esc cancels.'
+  return true
+}
 function help() {
+  editing = ''
+  const selected = Object.keys(presets).find((p) =>
+    Object.keys(actions).every((a) => layout[a] === presets[p][a]),
+  )
+  const { strike: j, launch: k, use: e, map, moves, track } = layout
   const items = [
-    [
-      'WASD',
-      'Move and swim. Hold W with A or D to steer. The camera follows you.',
-    ],
-    [
-      'Space',
-      'Hold to swing between rooftops or pilot the glider. Release for lift.',
-    ],
+    ['WASD or arrows', 'Move, steer and swim. The camera turns with you.'],
+    ['Space', 'Hold to swing or glide. Release as you rise to carry momentum.'],
     [
       'Shift',
-      'Tap to jump or dash in the air. Hold with W at a wall to climb, or S to dive.',
-    ],
-    ['J / K', 'Hold J to chain strikes. Tap K to launch, then J J K to slam.'],
-    [
-      'Shift + J / K',
-      'Hold Shift and press J for a ranged attack or K for your charged signature.',
+      'Tap to jump or dash. Hold with W or ↑ at a wall to climb. Shift with S or ↓ dives.',
     ],
     [
-      'E / Shift + E',
-      'Use a nearby ride, recruit a bandit you defeated or spend a power. Shift + E dodges.',
+      j + ' / ' + k,
+      `Hold ${j} to chain strikes. Use ${k} to launch, then ${j} ${j} ${k} to slam.`,
     ],
     [
-      'M / Esc',
-      'Open the map and press E to switch objectives. Esc opens the menu and move list.',
+      'Shift + ' + j + ' / ' + k,
+      `Hold Shift and press ${j} for a ranged attack or ${k} for your charged signature.`,
     ],
+    [
+      e + ' / Shift + ' + e,
+      `Press ${e} to interact, recruit or spend a power. Shift + ${e} dodges.`,
+    ],
+    [
+      map + ' / ' + track,
+      `Open the map with ${map}. Cycle objectives with ${track} or press ${e} on the map.`,
+    ],
+    [moves + ' / Esc', 'See all moves or open the pause menu.'],
   ]
   popup(
     'help',
-    '<h2>Controls</h2><p>Choose a fighter with ← → and a mode with ↑ ↓. Press Enter to play. Try Solo with Free roam for a first flight. Open its map and press 1–8 to travel. In a match, stay inside the closing ring and defeat enemies to recover health.</p>' +
+    `<h2>Controls</h2>
+    <div class="tabs layouts" aria-label="Keyboard layout">
+      <button data-preset="classic" class="${selected === 'classic' ? 'active' : ''}" aria-pressed="${selected === 'classic'}">Classic · J K E</button>
+      <button data-preset="mnb" class="${selected === 'mnb' ? 'active' : ''}" aria-pressed="${selected === 'mnb'}">M N B</button>
+    </div>
+    <div class="bindingGrid">${Object.entries(actions)
+      .map(
+        ([a, title]) =>
+          `<button data-bind="${a}">${title}<kbd>${layout[a]}</kbd></button>`,
+      )
+      .join('')}</div>
+    <p id="keyNote" role="status">${selected ? '' : 'Custom layout · '}Select an action and press a letter to change it. Shared keys swap. Saved on this device.</p>
+    <h3>Playing</h3>` +
       items
         .map(
           ([k, v]) =>
             '<div class="row"><b>' + k + '</b><span>' + v + '</span></div>',
         )
         .join('') +
-      '<p>Use the arrow keys to look around. J and K switch fighters while spectating. Dodge just before impact to counter. Approach within 15 m of a bandit you knocked out to recruit them.</p><h3>City activities</h3><p>Pass two teal gates and reach the shared finish. Search for pulsing rooftop cases or follow the signal after 35 seconds. Take down the three stronghold guards to open the locker. Strike the airborne courier when no rival is in reach, then catch the parcel before someone else does.</p><p>Move close to collect. Use your charge before collecting another.</p>' +
+      `<p>Choose a fighter with ← → and a mode with ↑ ↓. Press Enter to play. Try Solo with Free roam, then open the map and press 1–8 to travel. In a match, stay inside the closing ring and defeat enemies to recover health. Use ${j} and ${k} to switch fighters when spectating. Dodge just before impact to counter. Approach within 15 m of a bandit you knocked out to recruit them.</p>` +
+      '<h3>City activities</h3><p>Pass two teal gates and reach the shared finish. Search for pulsing rooftop cases or follow the signal after 35 seconds. Take down the three stronghold guards to open the locker. Strike the airborne courier when no rival is in reach, then catch the parcel before someone else does.</p><p>Move close to collect. Use your charge before collecting another.</p>' +
       powers
         .slice(1)
         .map(
@@ -287,6 +372,22 @@ function help() {
       '<p>Use the stick to move and drag to look. Hold Jump while moving into a wall to climb. Tap your power slot to use a pickup. Tap the map to expand it.</p><h3>Controller</h3><p>Left stick to move. Right stick to look. Hold RT to swing or glide, LT to dive. A jumps or climbs when held against a wall, B dodges, X strikes, Y launches. LB uses your ranged move, RB recruits, and D-pad up triggers your signature. D-pad down uses your power and D-pad right changes objectives. View opens the map and Menu pauses. At the title screen, use the bumpers to select a fighter, D-pad left or right to change modes and Y to toggle bots or free roam. Press A to play. Use the bumpers to switch fighters while spectating.</p>',
     true,
   )
+  for (const button of content.querySelectorAll('[data-preset]'))
+    button.onclick = () =>
+      applyLayout(
+        presets[button.dataset.preset],
+        '[data-preset="' + button.dataset.preset + '"]',
+      )
+  for (const button of content.querySelectorAll('[data-bind]'))
+    button.onclick = () => {
+      content.querySelector('.listening')?.classList.remove('listening')
+      editing = button.dataset.bind
+      button.classList.add('listening')
+      $('keyNote').textContent =
+        'Press a letter for ' +
+        actions[editing].toLowerCase() +
+        '. Esc cancels.'
+    }
 }
 async function records() {
   popup('records', '<h2>Leaderboard</h2><p>Checking match records…</p>')
@@ -349,7 +450,7 @@ function showMap() {
   if (!game || over) return
   popup(
     'map',
-    '<h2 class="mapTitle"><span id="mapTitle"></span><button id="cityMap"></button><button id="zoomMap">Zoom in ＋</button></h2><canvas id="atlas" width="1050" height="1050"></canvas><div class="row"><b>● Bandit</b><span style="color:#5effca">● Crew</span><span style="color:#ff8585">● Rival</span><span>▲ ' +
+    '<h2 class="mapTitle"><span id="mapTitle"></span><button id="cityMap"></button><button id="zoomMap">Zoom in ＋</button></h2><canvas id="atlas" width="1050" height="1050"></canvas><div class="mapLegend"><span style="color:#ffa1ae">◉ Player</span><span style="color:#ff827d">○ Bot</span><span style="color:#ffcf4e">• Bandit</span><span style="color:#32f4ca">• Crew</span><span style="color:#ff9051">• Guard</span><span>▲ ' +
       (watch >= 0 ? 'Watching' : 'You') +
       '</span></div>',
     true,
@@ -913,6 +1014,7 @@ function set(bit, down) {
 addEventListener('keydown', (e) => {
   usingPad = false
   if (e.altKey || e.metaKey || e.ctrlKey) return
+  if (captureKey(e)) return
   if (e.target.tagName === 'INPUT' && e.target.type === 'text') {
     if (e.code === 'Enter' && !game && !dialog.open && !e.repeat)
       $('play').click()
@@ -938,7 +1040,7 @@ addEventListener('keydown', (e) => {
     pause()
     return
   }
-  if (e.code === 'KeyM' || (e.code === 'Tab' && !modal)) {
+  if (e.code === 'Key' + layout.map || (e.code === 'Tab' && !modal)) {
     e.preventDefault()
     if (e.repeat) return
     if (modal === 'map') dismiss()
@@ -946,7 +1048,8 @@ addEventListener('keydown', (e) => {
     return
   }
   if (
-    (e.code === 'KeyT' || (modal === 'map' && e.code === 'KeyE')) &&
+    (e.code === 'Key' + layout.track ||
+      (modal === 'map' && e.code === 'Key' + layout.use)) &&
     !e.repeat &&
     (!modal || modal === 'map')
   ) {
@@ -959,7 +1062,7 @@ addEventListener('keydown', (e) => {
       ?.click()
     return
   }
-  if (e.code === 'KeyB' && !e.repeat) {
+  if (e.code === 'Key' + layout.moves && !e.repeat) {
     if (modal === 'moves') dismiss()
     else if (!modal) moves()
     return
@@ -967,11 +1070,7 @@ addEventListener('keydown', (e) => {
   if (modal) return
   if (watch >= 0 && !e.repeat && (e.code === 'Digit1' || e.code === 'Digit2'))
     cycleFighter(e.code === 'Digit1' ? -1 : 1)
-  if (e.code.startsWith('Arrow')) {
-    arrows.add(e.code)
-    e.preventDefault()
-  }
-  if (isPlayKey(e.code)) {
+  if (keysHeld.accepts(e.code)) {
     e.preventDefault()
     if (e.repeat) return
     const bit = keysHeld.down(e.code)
@@ -989,7 +1088,6 @@ addEventListener('keyup', (e) => {
     tap |= bit
     if (bit === 32) sound('dash')
   }
-  arrows.delete(e.code)
 })
 addEventListener('blur', () => {
   resetKeys()
@@ -1079,7 +1177,9 @@ function updateTracker() {
   b.hidden = !goal
   if (goal) {
     b.textContent =
-      promptFor(primary.matches ? '›' : 'M', '→') + '  ·  ' + title[goal.kind]
+      promptFor(primary.matches ? '›' : layout.track, '→') +
+      '  ·  ' +
+      title[goal.kind]
     b.style.color = goal.color
   }
   if ($('mapGoal'))
@@ -1106,7 +1206,7 @@ function hud(now) {
     slot.style.color = boost.color
     slot.textContent =
       (a.item && (action === 'power' || usingPad || primary.matches)
-        ? promptFor(primary.matches ? 'Tap' : 'E', '↓') + '  ·  '
+        ? promptFor(primary.matches ? 'Tap' : layout.use, '↓') + '  ·  '
         : '') +
       boost.name +
       (a.boost
@@ -1152,7 +1252,7 @@ function hud(now) {
     district(a.x, a.z) +
     (primary.matches && !usingPad
       ? ''
-      : '   [ ' + promptFor('M', 'View') + ' ]')
+      : '   [ ' + promptFor(layout.map, 'View') + ' ]')
   if (now > toastEnd) $('toast').textContent = ''
   const touch = primary.matches && !usingPad
   const hint = $('hint')
@@ -1160,7 +1260,7 @@ function hud(now) {
   hint.style.bottom = touch ? 'auto' : ''
   hint.style.top = touch ? '24%' : ''
   hint.style.fontSize = touch ? '14px' : ''
-  const act = promptFor(touch ? 'Use' : 'E', 'RB'),
+  const act = promptFor(touch ? 'Use' : layout.use, 'RB'),
     fly = promptFor(touch ? (a.k === 3 ? 'Glide' : 'Swing') : 'Space', 'RT'),
     jump = promptFor(touch ? 'Jump' : 'Shift', 'A')
   if (!watching && a.energy >= 100 && !chargeReady) {
@@ -1173,7 +1273,10 @@ function hud(now) {
       'Watching ' +
       a.name +
       '   •   ' +
-      promptFor(touch ? 'Strike / Lift' : 'J / K', 'LB / RB') +
+      promptFor(
+        touch ? 'Strike / Lift' : layout.strike + ' / ' + layout.launch,
+        'LB / RB',
+      ) +
       ' switch'
   else if (a.trip || a.onFerry) hint.textContent = 'Liberty Express'
   else if (action === 'outbound')
@@ -1187,17 +1290,19 @@ function hud(now) {
   else if (a.wall && !a.rope && !a.gliding)
     hint.textContent =
       'Hold ' +
-      promptFor(touch ? 'Jump' : 'W + Shift', 'A') +
+      promptFor(touch ? 'Jump' : 'Shift + W / ↑', 'A') +
       ' against the wall to climb'
   else if (a.swimming)
     hint.textContent =
-      promptFor(touch ? 'Stick' : 'WASD', 'Left stick') +
+      promptFor(touch ? 'Stick' : 'WASD / arrows', 'Left stick') +
       ' to swim   •   ' +
       jump +
       ' to leap'
   else if (a.item)
     hint.textContent =
-      promptFor(touch ? 'Tap power' : 'E', '↓') + '   ' + powers[a.item].info
+      promptFor(touch ? 'Tap power' : layout.use, '↓') +
+      '   ' +
+      powers[a.item].info
   else if (
     game.tracking === 'drone' &&
     !game.jobs.drop &&
@@ -1216,7 +1321,7 @@ function hud(now) {
       fly +
       (a.k === 3 ? ' to glide' : ' to swing') +
       '   •   ' +
-      promptFor(touch ? 'Stick' : 'A / D', 'Left stick') +
+      promptFor(touch ? 'Stick' : 'A D / ← →', 'Left stick') +
       ' to steer'
   else if (!roaming && game.t < 19)
     hint.textContent =
@@ -1243,22 +1348,8 @@ function loop(now) {
     draw.menu(hero, now / 1000, dt, mx)
   } else if (!over && (!modal || net)) {
     const a = game.actors[id]
-    yaw +=
-      dt *
-      ((arrows.has('ArrowRight') ? 1 : 0) - (arrows.has('ArrowLeft') ? 1 : 0)) *
-      2.5
-    pitch = clamp(
-      pitch +
-        dt *
-          ((arrows.has('ArrowDown') ? 1 : 0) -
-            (arrows.has('ArrowUp') ? 1 : 0)) *
-          1.5,
-      -0.89,
-      1,
-    )
     let mask = input | padMask | keysHeld.mask(a.climbing)
     if (mask & buttons.Shift) mask |= buttons.Climb
-    if (arrows.size) manualUntil = now + 1350
     const target = now < targetUntil ? game.actors[focusId] : null
     if (now >= manualUntil && !modal) {
       if (watch >= 0) {

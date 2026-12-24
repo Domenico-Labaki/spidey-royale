@@ -96,10 +96,10 @@ void main(){
   float aft=-dot(delta,f),side=abs(dot(delta,vec2(f.y,-f.x)));
   float trail=smoothstep(-.1,.65,aft)*(1.-smoothstep(.2,8.,aft))*smoothstep(.1,4.,run);
   vec3 froth=texture2D(wind,pos.xz*.84+time*vec2(.061,.08)).rgb;
-  float edge=abs(side-.27-.27*aft+.27*(a.y+b.x-1.));
+  float edge=abs(side-.14-.24*aft+.18*(a.y+b.x-1.));
   float ring=sin(dist*14.-time*7.+(a.y+b.x)*1.91);
   grad+=delta/max(.1,dist)*ring*.21*exp(-dist*.71);
-  foam=smoothstep(.49,.96,froth.x*.75+a.y*.31+.09*ring)*(1.-smoothstep(.31,1.26,dist))*.75;
+  foam=smoothstep(.49,.96,froth.x*.75+a.y*.31+.09*ring)*(1.-smoothstep(.16,.71,dist))*.75;
   foam+=trail*exp(-edge*4.8)*smoothstep(.29,.91,froth.y*.8+b.x*.38);
  }
  vec3 n=normalize(vec3(-grad.x,1.,-grad.y));
@@ -205,19 +205,19 @@ export function harbor(scene, shadow) {
     for (let i = 0; i < 54; i++) {
       const u = (t * (1.7 + 0.19 * (i % 4)) + 0.618 * i) % 1,
         s = i % 2 ? 1 : -1
-      const side = s * (0.24 + u * (0.35 + 0.27 * Math.sin(i * 38))),
-        front = 0.48 - 0.7 * u
+      const side = s * (0.136 + u * (0.194 + 0.133 * Math.sin(i * 38))),
+        front = 0.26 - 0.38 * u
       d.position.set(
         x + Math.cos(yaw) * side + Math.sin(yaw) * front - vx * u * 0.17,
         -1.14 +
           4 *
             u *
             (1 - u) *
-            (0.12 + 0.24 * move) *
+            (0.085 + 0.14 * move) *
             (0.68 + 0.33 * Math.cos(i * 7)),
         z + Math.sin(yaw) * side - Math.cos(yaw) * front - vz * u * 0.17,
       )
-      d.scale.setScalar((0.011 + 0.021 * move) * (1 - 0.55 * u))
+      d.scale.setScalar((0.006 + 0.012 * move) * (1 - 0.55 * u))
       d.scale.y *= 1.4
       d.updateMatrix()
       spray.setMatrixAt(i, d.matrix)

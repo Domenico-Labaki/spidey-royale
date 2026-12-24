@@ -30,7 +30,7 @@ export function daylight(scene) {
   const shadow = new T.DataTexture(height, WIDTH, HEIGHT, T.RedFormat)
   shadow.magFilter = shadow.minFilter = T.LinearFilter
   shadow.needsUpdate = true
-  scene.fog = new T.FogExp2(0xc0d8e5, 0.00236)
+  scene.fog = new T.FogExp2(0xb4cfdf, 0.00194)
   scene.add(new T.HemisphereLight(0xe2f3ff, 0x92949c, 1.76))
   const light = new T.DirectionalLight(0xfff2d8, 2.43)
   light.position.set(1, 3, -2)

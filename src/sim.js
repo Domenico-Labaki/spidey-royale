@@ -26,6 +26,10 @@ import { heroes, fighterMove, buttons } from './fighters.js'
 const { sin, cos, hypot, min, max, atan2, round } = Math
 export const dt = 1 / 30,
   DURATION = 230
+const gravity = 46,
+  topSpeed = 36,
+  radius = 0.22,
+  supportRadius = 0.21
 export const dist = (p, q) => hypot(p.x - q.x, p.y - q.y, p.z - q.z)
 export const angle = (p, q) => atan2(q.x - p.x, p.z - q.z)
 export const friendly = (a, b) =>
@@ -41,7 +45,7 @@ export function canRecruit(p, q) {
     p.hp &&
     !p.bot &&
     dist(q, p) < 15 &&
-    clear(p, { ...q, y: q.y + 1 })
+    clear(p, { ...q, y: q.y + 0.55 }, 0.75)
   )
 }
 // This is also used by the HUD. A nearby ride or recruit takes precedence
@@ -179,7 +183,7 @@ export class Arena {
               reach = 4 - i * 0.18
             const x = leader.x + sin(heading) * reach,
               z = leader.z - cos(heading) * reach
-            if (floor(x, z, 0.45) === a.y) {
+            if (floor(x, z, radius) === a.y) {
               a.x = x
               a.z = z
               break
@@ -242,6 +246,11 @@ export class Arena {
     const [seq, dmg, up, push, range, type] = special
       ? ['', 26, 14, 20, 26, 7]
       : fighterMove(p.k, p.combo, key)
+    // An ordinary attack never lifts a standing fighter. Once an explicit
+    // launcher connects, the follow-ups can continue the aerial string.
+    const launches = key === 'X' && up > 0 && (type === 4 || type === 3)
+    const aerial = !p.ground && !p.swimming && seq.includes('X')
+    const planted = !launches && !aerial
     const phase = p.k === 1 && (special || ['ZX', 'CZ', 'XZX'].includes(seq))
     const speed = hypot(p.vx, p.vz)
     const multi =
@@ -255,8 +264,14 @@ export class Arena {
         q.hp > 0 &&
         !friendly(p, q) &&
         !q.trip &&
+        (!p.ground ||
+          launches ||
+          special ||
+          bomb ||
+          type === 6 ||
+          Math.abs(p.y - q.y) < 3) &&
         dist(p, q) < (bomb ? 42 : range) &&
-        clear(p, { ...q, y: q.y + 1.1 }),
+        clear(p, { ...q, y: q.y + 0.55 }, 0.75),
     )
     // One initial swing is enough on a miss. A held key can pick up an
     // opponent entering reach later without tying up movement in the meantime.
@@ -306,39 +321,53 @@ export class Arena {
       return
     }
     if (!bomb && ((!special && type !== 6) || (special && p.k !== 2))) {
-      const gap = phase ? -2 : 1.75
+      const gap = phase ? -1.05 : 0.88
       const nx = first.x - sin(p.yaw) * gap,
         nz = first.z + cos(p.yaw) * gap
-      if (floor(nx, nz, 0.48) <= first.y + 0.2) {
+      const support = floor(nx, nz, supportRadius)
+      if (
+        support <= first.y + 0.2 &&
+        (!p.ground || launches || support === p.y)
+      ) {
         p.x = nx
         p.z = nz
-        p.y = first.y
+        if (!planted) p.y = first.y
       }
       if (gap < 0) p.yaw = angle(p, first)
       if (p.k === 1 && (phase || seq === 'ZXX')) p.inv = max(p.inv, 0.21)
       p.vx = p.vz = 0
-      p.vy = up > 7 ? up - 0.6 : up < 0 ? -16 : p.ground ? 0 : up
+      p.vy = planted ? min(0, p.vy) : up > 7 ? up - 0.6 : up < 0 ? -16 : up
     }
     for (const q of targets.slice(0, multi)) {
       if (q.inv) continue
       if (special && p.k === 0 && q !== first) {
         // Chain only across a visible path rather than crossing an entire city block.
-        if (dist(p, q) > 28 || !clear(p, { ...q, y: q.y + 1.1 })) continue
+        if (dist(p, q) > 28 || !clear(p, { ...q, y: q.y + 0.55 }, 0.75))
+          continue
         const direction = angle(p, q),
-          x = q.x - sin(direction) * 1.8,
-          z = q.z + cos(direction) * 1.8
-        if (floor(x, z, 0.48) <= q.y) {
+          x = q.x - sin(direction) * 0.9,
+          z = q.z + cos(direction) * 0.9
+        const support = floor(x, z, supportRadius)
+        if (support <= q.y && (!p.ground || support === p.y)) {
           p.x = x
-          p.y = q.y
+          if (!p.ground) p.y = min(p.y, q.y)
           p.z = z
           p.yaw = direction
         }
       }
-      const a = angle(p, q),
-        mag = push + (p.k === 0 && seq === 'ZZZ' ? min(12, speed * 0.28) : 0)
+      const a = angle(p, q)
+      let mag = push + (p.k === 0 && seq === 'ZZZ' ? min(12, speed * 0.28) : 0)
+      // A grounded jab string staggers a recruitable bandit by at most
+      // one body length. Leave room for the stun and braking distance.
+      if (q.hench && q.ground && key === 'Z') {
+        mag = min(3.2, mag)
+        const endX = q.x + sin(a) * mag * 0.35
+        const endZ = q.z - cos(a) * mag * 0.35
+        if (floor(endX, endZ, supportRadius) < q.y) mag = 0
+      }
       q.vx = sin(a) * mag
       q.vz = -cos(a) * mag
-      q.vy = up
+      q.vy = launches || (aerial && !q.ground) ? up : min(0, q.vy)
       q.rope = null
       q.stun = p.hench ? 0.14 : 0.2
       if (bomb) {
@@ -348,11 +377,12 @@ export class Arena {
       } else if (type === 6 || (special && p.k === 2)) {
         // Vary the pull time with distance to avoid overshooting at point-blank range.
         const d = dist(p, q),
-          duration = clamp(d / 56, 0.16, 0.64),
-          strength = max(0, 1 - 1.9 / max(1, d)) / duration
+          duration = clamp(d / topSpeed, 0.16, 1.05),
+          strength = max(0, 1 - 0.95 / max(1, d)) / duration
         q.vx = (p.x - q.x) * strength
         q.vz = (p.z - q.z) * strength
-        q.vy = (p.y - q.y) * strength + 14 * duration
+        // Pull across the ground without adding a ballistic hop.
+        q.vy = q.ground ? 0 : (p.y - q.y) * strength + gravity * duration * 0.5
         q.stun = duration
       }
       this.hurt(
@@ -438,7 +468,8 @@ export class Arena {
         mask |= 16
       if ((q.y - p.y > 3 || p.wall || d > 38) && tick % 28 === 0) mask |= 32
     }
-    if (p.wall && mask & 1 && !(mask & 16)) mask |= buttons.Climb
+    if ((p.wall || p.climbing) && mask & 1)
+      mask = (mask & ~(buttons.Space | buttons.Shift)) | buttons.Climb
     if (p.hench && !owner && d > 20) mask = 0
     if (!p.hench && attack && !danger) {
       // Attack in waves, then circle to give an opponent a chance to respond.
@@ -490,8 +521,8 @@ export class Arena {
     const orders = this.actors.map((p) => {
       if (!p.hp) {
         if (p.downBy >= 0) {
-          const landing = floor(p.x, p.z, 0.43)
-          p.vy -= 32 * dt
+          const landing = floor(p.x, p.z, supportRadius)
+          p.vy -= gravity * dt
           p.y = max(landing, p.y + p.vy * dt)
           if (p.y === landing) {
             p.vy = 0
@@ -607,9 +638,9 @@ function dodge(p, input) {
   const heading = yaw + atan2(right, forward)
   p.inv = 0.29
   p.cd = p.k === 1 ? 0.86 : 1.16
-  p.vx = sin(heading) * 41
-  p.vz = -cos(heading) * 41
-  p.vy = 7
+  p.vx = sin(heading) * 23
+  p.vz = -cos(heading) * 23
+  p.vy = p.ground ? 0 : min(3, p.vy)
   p.action = 8
   p.anim = 0.32
   p.rope = null
@@ -691,30 +722,44 @@ export function integrate(p, input) {
     dz = (-c * gas + s * side) / dir
   const rush = p.boost === 1 ? 1.15 : 1
   const speed = heroes[p.k].speed * (p.hench ? 0.72 : rush)
-  const wasClimbing = p.climbing
-  const wantsClimb =
-    !!(mask & buttons.Climb) && gas > 0 && !(mask & 16) && !p.lock && !p.stun
+  const wasClimbing = p.climbing,
+    wasFlying = !!p.rope || p.gliding
+  const wantsClimb = !!(mask & buttons.Climb) && gas > 0 && !p.lock && !p.stun
+  // Check before takeoff as well as on impact. A held travel key at a wall
+  // must not keep launching us upward after a line has been cut.
+  const travel = !!(mask & buttons.Space) && !wantsClimb && !p.stun && !p.lock
+  const blocked =
+    travel &&
+    !wasFlying &&
+    floor(p.x + s * 0.68, p.z - c * 0.68, radius) > max(0, p.y) + 0.08
   if (wasClimbing && !wantsClimb && !p.action && !p.stun) p.vy = min(p.vy, 1.5)
   if (p.ground || p.wall || p.swimming) p.air = 1
-  if (tap & 32 && p.air && !p.lock) {
+  if (tap & 32 && p.air && !p.lock && !(wantsClimb && p.wall)) {
     p.rope = null
-    p.vy = p.ground || p.swimming ? 23 : p.wall ? 27 : 14
-    p.vx = p.vx * 0.48 + s * 33 * speed
-    p.vz = p.vz * 0.48 - c * 33 * speed
-    if (!p.ground && !p.wall && !p.swimming) p.air = 0
+    if (p.ground || p.swimming) {
+      p.vy = 18
+      p.vx = p.vx * 0.4 + dx * 7 * speed
+      p.vz = p.vz * 0.4 + dz * 7 * speed
+    } else {
+      p.vy = p.wall ? 17 : 9
+      p.vx = p.vx * 0.3 + (side || gas ? dx : s) * 20 * speed
+      p.vz = p.vz * 0.3 + (side || gas ? dz : -c) * 20 * speed
+      if (!p.wall) p.air = 0
+    }
     p.ground = false
   }
   if (tap & 2048 && !p.cd && !p.lock) dodge(p, input)
-  p.gliding = p.k === 3 && !!(mask & 16) && !p.stun && !p.lock
+  p.gliding = p.k === 3 && travel && !blocked
   if (p.gliding) {
+    const climbRate = mask & 4096 ? -12 : p.y > 145 ? -3 : 10
     p.vy =
       p.ground || p.swimming
-        ? 19
-        : p.vy * 0.91 + (mask & 4096 ? -1.1 : p.y > 165 ? 0.22 : 1.32)
-    p.vx += ((s * 47 + dx * 16) * rush - p.vx) * 0.11
-    p.vz += ((-c * 47 + dz * 16) * rush - p.vz) * 0.11
+        ? 18
+        : p.vy + (climbRate - p.vy) * 0.13 + gravity * dt
+    p.vx += ((s * 26 + dx * 9) * rush - p.vx) * 0.11
+    p.vz += ((-c * 26 + dz * 9) * rush - p.vz) * 0.11
     p.air = 1
-  } else if (mask & 16 && !p.stun && !p.lock) {
+  } else if (travel && !blocked) {
     if (!p.rope && (!p.castDelay || tap & 16)) {
       const a = chooseAnchor(p, yaw, side)
       if (a) {
@@ -722,29 +767,32 @@ export function integrate(p, input) {
         p.casts++
         p.air = 1
         // Convert dive momentum into forward speed at the bottom of a catch.
-        const launch = 11 + clamp(-p.vy * 0.42, 0, 20)
+        const launch = 8 + clamp(-p.vy * 0.32, 0, 12)
         const dx = a.x - p.x,
           dz = a.z - p.z,
           reach = max(1, hypot(dx, dz))
-        p.vy = p.ground || p.swimming ? 17 : max(-16, p.vy * 0.81)
+        p.vy =
+          p.ground || p.swimming
+            ? 24
+            : max(-18, p.vy * 0.81) + (launch * (a.y - p.y)) / p.rope.len
         p.vx += (s * 0.38 + (dx / reach) * 0.62) * launch * rush
         p.vz += (-c * 0.38 + (dz / reach) * 0.62) * launch * rush
       } else {
         p.castDelay = 0.12
-        if (p.ground || p.wall) {
-          p.vy = 24
-          p.vx += s * 12
-          p.vz -= c * 12
-        } else if (p.vy < -18 && (mask & 4096) === 0) p.vy = -18
+        if (p.ground && tap & buttons.Space) {
+          p.vy = 16
+          p.vx += s * 8
+          p.vz -= c * 8
+        }
       }
     }
   } else if (p.rope) {
-    const release = clamp(hypot(p.vx, p.vz) * 0.19, 4, 10)
+    const release = clamp(hypot(p.vx, p.vz) * 0.18, 3, 7)
     p.rope = null
-    p.vy = max(7, p.vy + release)
+    p.vy = max(5, p.vy + release)
     const speed = max(1, hypot(p.vx, p.vz))
-    p.vx += (p.vx / speed) * 6
-    p.vz += (p.vz / speed) * 6
+    p.vx += (p.vx / speed) * 3
+    p.vz += (p.vz / speed) * 3
     if (p.k === 0 && !p.bot) p.energy = min(100, p.energy + 2)
   }
   let r = p.rope
@@ -757,42 +805,38 @@ export function integrate(p, input) {
       ay = (r.y - p.y) / len,
       az = (r.z - p.z) / len
     const diving = mask & 4096
-    const pull = 40 + 12 * max(0, 1 - r.age * 2) + max(0, len - r.len) * 28
+    const pull = 35 + 9 * max(0, 1 - r.age * 2) + max(0, len - r.len) * 28
     r.len = max(8, min(r.len, len + 0.18) - dt * (diving ? 0 : 4))
-    const drive = (gas < 0 ? -17 : 13 + gas * 8) * rush
-    p.vx += (ax * pull + s * drive + c * side * 38) * dt
-    p.vz += (az * pull - c * drive + s * side * 38) * dt
-    p.vy += (ay * pull + (diving ? 0 : 6)) * dt
-    // A low roof-edge attachment needs a little lift just before arrival.
-    // Only help when closing in along the line. Diving opts out.
-    const reach = hypot(r.x - p.x, r.z - p.z)
-    const closing = ((r.x - p.x) * p.vx + (r.z - p.z) * p.vz) / max(1, reach)
-    if (!diving && closing > 15 && reach < 28 && r.y - p.y < 14) {
-      const eta = max(0.16, reach / closing)
-      const needed = min(20, (r.y + 1.8 - p.y) / eta + 6 * eta)
-      p.vy += clamp(needed - p.vy, 0, 1.8)
-    }
-    const crossed = (r.x - p.x) * s - (r.z - p.z) * c < -7 || p.y > r.y + 1
+    const drive = (gas < 0 ? -17 : 9 + gas * 5) * rush
+    p.vx += (ax * pull + s * drive + c * side * 29) * dt
+    p.vz += (az * pull - c * drive + s * side * 29) * dt
+    // Tension supports part of the fighter's weight only while attached.
+    // An unassisted dive or released line restores full gravity immediately.
+    p.vy += (ay * pull + (diving ? 0 : gravity * 0.6)) * dt
+    const crossed =
+      (r.x - p.x) * s - (r.z - p.z) * c < -5 ||
+      (p.y > r.y + 1 && hypot(r.x - p.x, r.z - p.z) < 15)
     const cut = r.age > 0.15 && round(r.age / dt) % 4 === 0 && !clear(p, r)
-    if (cut || r.age > 1.85 || (r.age > 0.32 && crossed)) {
+    if (cut || r.age > 2.1 || (r.age > 0.32 && crossed)) {
       p.rope = null
-      p.vy = max(p.vy, cut ? 6 : 9)
+      if (crossed && !cut && !diving) p.vy = max(p.vy, 9)
       p.castDelay = 0.1
       r = null
     }
   } else if (p.swimming && !p.gliding && !p.stun && p.vy <= 0) {
-    const pace = (mask & 16 ? 18 : 10) * speed
+    const pace = (mask & 16 ? 13 : 8) * speed
     p.vx += (dx * pace - p.vx) * 0.24
     p.vz += (dz * pace - p.vz) * 0.24
     if (hypot(p.vx, p.vz) > 0.6 && !p.action) p.yaw = atan2(p.vx, -p.vz)
   } else if (!p.stun && !p.gliding && p.action !== 8) {
     const force = p.ground ? 10 : !gas && !side ? 0.24 : 1.26,
-      cap = p.ground ? 17 : 37
+      cap = p.ground ? 10 : 16
     p.vx += (dx * cap * speed - p.vx) * dt * force
     p.vz += (dz * cap * speed - p.vz) * dt * force
   }
-  p.vy = clamp(p.vy - (mask & 4096 ? 86 : 28) * dt, -62, 52)
-  const factor = min(1, (62 * rush) / max(1, hypot(p.vx, p.vz)))
+  if (blocked && !side && gas >= 0) p.vx = p.vz = 0
+  p.vy = clamp(p.vy - (mask & 4096 ? 92 : gravity) * dt, -62, 40)
+  const factor = min(1, (topSpeed * rush) / max(1, hypot(p.vx, p.vz)))
   p.vx *= factor
   p.vz *= factor
   let x = p.x + p.vx * dt,
@@ -813,34 +857,37 @@ export function integrate(p, input) {
       p.vz -= w * radial
     }
   }
-  p.wall = p.climbing = p.swimming = false
+  p.wall = blocked
+  p.climbing = p.swimming = false
   p.ground = false
   let facade
   // Subdivide fast horizontal movement so even thin buildings stop high-speed dashes.
   // Test both slide axes against the entire block index, including neighboring walls.
   const moveX = x - p.x,
     moveZ = z - p.z,
-    steps = min(12, max(1, Math.ceil(hypot(moveX, moveZ) / 0.55)))
+    steps = min(12, max(1, Math.ceil(hypot(moveX, moveZ) / 0.32)))
   x = p.x
   z = p.z
-  const clearance = max(0, p.y, y) + 0.08
+  const clearance = max(0, p.y, y) + 0.02
   let advanceX = moveX / steps,
     advanceZ = moveZ / steps
   for (let i = 0; i < steps; i++) {
     const nx = x + advanceX,
       nz = z + advanceZ
-    if (floor(nx, nz, 0.44) <= clearance) {
+    const feet = max(0, p.y, p.y + ((y - p.y) * (i + 1)) / steps) + 0.02
+    if (floor(nx, nz, radius) <= feet) {
       x = nx
       z = nz
       continue
     }
     p.wall = true
-    if (wantsClimb) facade = lot(nx, nz, 0.44)
-    if (advanceX && floor(nx, z, 0.44) <= clearance) {
+    if (wantsClimb) facade = lot(nx, nz, radius)
+    if ((travel || wasFlying) && !blocked && !wantsClimb) break
+    if (advanceX && floor(nx, z, radius) <= feet) {
       x = nx
       advanceZ = 0
       p.vz = 0
-    } else if (advanceZ && floor(x, nz, 0.44) <= clearance) {
+    } else if (advanceZ && floor(x, nz, radius) <= feet) {
       z = nz
       advanceX = 0
       p.vx = 0
@@ -849,22 +896,55 @@ export function integrate(p, input) {
       break
     }
   }
+  // Let a deliberate climb reach the last few centimeters after the
+  // collision sweep. Normal walking and swinging never acquire this grip.
+  if (wantsClimb && !facade) {
+    const probe = lot(x + s * 0.38, z - c * 0.38, radius)
+    if (probe && probe.h > clearance) {
+      facade = probe
+      p.wall = true
+    }
+  }
   if (p.wall && wantsClimb) {
     const inward = faceWall({ x, z }, facade, yaw)
     if (cos(inward - yaw) > 0.25) {
+      const wallX = sin(inward),
+        wallZ = -cos(inward)
+      // Settle close enough for hands to make contact without crossing
+      // the facade. Rely on the same radius as the body collision sweep.
+      let near = 0,
+        far = 0.38
+      for (let i = 0; i < 5; i++) {
+        const f = (near + far) * 0.5
+        if (floor(x + wallX * f, z + wallZ * f, radius) > clearance) far = f
+        else near = f
+      }
+      x += wallX * near
+      z += wallZ * near
       p.climbing = true
       p.yaw = inward
-      p.vy = (wasClimbing ? 16 : 12) * speed
+      p.vy = (wasClimbing ? 11.5 : 9) * speed
       y = p.y + p.vy * dt
     }
-  } else if (wasClimbing && wantsClimb && !p.wall) {
+  } else if (
+    wasClimbing &&
+    wantsClimb &&
+    !p.wall &&
+    floor(x + s * 0.38, z - c * 0.38, radius) >= p.y - 0.7
+  ) {
     // Carry the last hand-over-hand step over the lip.
     p.vx = s * 9
     p.vz = -c * 9
     p.vy = 5
-  } else if (p.wall && (r || p.gliding) && !p.stun && !(mask & 4096)) {
-    p.vy = max(p.vy, 23)
+  } else if (p.wall && (travel || wasFlying) && !blocked) {
+    // Cancel the tether and engine. A collision is a full stop, never
+    // a mantle, even with forward and swing still held.
+    p.rope = null
+    p.gliding = false
+    p.vx = p.vz = 0
+    p.vy = min(0, p.vy)
     y = p.y + p.vy * dt
+    p.castDelay = 0.18
   }
   if (x < bounds.left || x > bounds.right) {
     x = clamp(x, bounds.left, bounds.right)
@@ -874,7 +954,7 @@ export function integrate(p, input) {
     z = clamp(z, bounds.top, bounds.bottom)
     p.vz = 0
   }
-  const ground = floor(x, z, 0.43)
+  const ground = floor(x, z, supportRadius)
   if (y <= 0 && !ground && !land(x, z)) {
     if (y <= waterline) {
       p.swimming = true

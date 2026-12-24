@@ -6,6 +6,7 @@ import * as T from 'three'
 import { blocks, dice, bridges, floor, start, spawnLots } from './island.js'
 import { basemap, WIDTH, HEIGHT, OFFSET } from './cartography.js'
 import { skyline } from './skyline.js'
+import { details, tower } from './architecture.js'
 import { statue } from './statue.js'
 const { PI } = Math
 const rng = dice(731)
@@ -214,11 +215,33 @@ export function city(scene) {
     d.updateMatrix()
     cells.get(bin).items.push([d.matrix.clone(), new T.Color(col)])
   }
+  const fan = new T.Shape()
+  fan.moveTo(-0.5, 0)
+  for (let i = 0; i <= 20; i++)
+    fan.lineTo(
+      -0.5 * Math.cos((Math.PI * i) / 20),
+      Math.sin((Math.PI * i) / 20),
+    )
+  fan.closePath()
+  const aperture = new T.Shape()
+  aperture.moveTo(-0.5, 0)
+  aperture.lineTo(0.5, 0)
+  aperture.lineTo(0, 1)
+  aperture.closePath()
+  const ornament = {
+    add,
+    box,
+    tube,
+    solid,
+    trim,
+    arc: new T.ShapeGeometry(fan),
+    triangle: new T.ShapeGeometry(aperture),
+  }
   const signs = [
     'NOVA',
     'GHOST',
     '24 : 7',
-    'NIGHT SHIFT',
+    'BROADWAY',
     'M O T O',
     '421',
     'RUSH',
@@ -267,34 +290,12 @@ export function city(scene) {
     const { x, z, h, w, d: l, style: k, landmark } = b
     if (b.statue || b.torch || b === start) continue
 
-    if (h > 54 && !clearRoofs.has(b)) {
+    const kind = tower(b)
+    if (kind) details(b, kind, ornament)
+    if (h > 54 && !kind && !clearRoofs.has(b) && k % 3 === 0) {
       add(x, h + 4.5, z, 0.11, 9, 0.11, 0x24142a)
       add(x, h + 9, z, 0.24, 0.26, 0.24, 0xff673f, trim)
       add(x, h + 9, z, 2.3, 2.3, 1, 0xff4127, beacon, billboard)
-    }
-    if (landmark && h > 80) {
-      const levels = landmark === 'Chrysler' ? 7 : 4
-      for (let j = 0; j < levels; j++) {
-        const size = Math.min(w, l, 14) * (0.76 - (j * 0.65) / levels)
-        if (landmark === 'Chrysler')
-          add(x, h + j * 3 + 1.5, z, size, 3, size, 0xaaa4a1, solid, tube)
-        else add(x, h + j * 3 + 1.5, z, size, 3, size, 0xa8a192)
-        add(
-          x,
-          h + (j + 1) * 3,
-          z,
-          size + 0.14,
-          0.31,
-          size + 0.14,
-          landmark === 'Empire State'
-            ? [0x84deff, 0x84deff, 0xffe8c5, 0xf64c49][j]
-            : 0xffd89e,
-          trim,
-          landmark === 'Chrysler' ? tube : box,
-        )
-      }
-      add(x, h + 17, z, 0.61, 33, 0.61, 0xe8cad1)
-      add(x, h + 34, z, 1, 1, 1, 0xff6433, trim)
     }
     if (h > 23 && Math.hypot(x + 121, z + 66) < 42 && rng() < 0.82) {
       let best = 0,
@@ -324,6 +325,7 @@ export function city(scene) {
           ang,
         )
     }
+    if (kind) continue
     if (h > 18 && !landmark && w > 5 && l > 5 && b.p.length < 19) {
       // A raised coping around the actual footprint casts a lip on upper windows.
       const rim = k === 2 || k === 5 ? 0x926f5b : 0x9b9e9f
@@ -480,7 +482,7 @@ export function city(scene) {
     updateWater(t, focus)
     updateSky(t, cam)
     updateStreets(t, cam, frustum)
-    updateOuter(cam,!focus)
+    updateOuter(cam, !focus)
   }
 }
 const billboard = new T.PlaneGeometry()

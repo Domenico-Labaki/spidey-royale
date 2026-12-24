@@ -11,6 +11,7 @@
     "start": "node server/main.js",
     "build": "vite build --base=./",
     "test": "node --test test/*.test.js",
+    "test:browser": "npm run build && node test/browser.mjs",
     "bench": "node test/load.js"
   },
   "dependencies": {

@@ -1,6 +1,6 @@
 import { districts } from './island.js'
 import { marks, tracked } from './discovery.js'
-import { friendly } from './sim.js'
+import { mapMarker } from './markers.js'
 import { basemap, WIDTH, HEIGHT, OFFSET } from './cartography.js'
 import { drawDistricts } from './boroughs.js'
 import { boroughLabels } from './regions.js'
@@ -83,20 +83,6 @@ export function atlas(canvas, game, me, yaw, large) {
     c.fillText('E A S T   R I V E R', 1620, -2070)
     c.fillText('↖ N', 1900, -2740)
   }
-  c.lineWidth = 2 / s
-  c.strokeStyle = '#13152b'
-  for (const a of game.actors) {
-    if (a === me || (!a.hp && a.downBy !== me.id)) continue
-    c.fillStyle = friendly(me, a)
-      ? '#26ffbd'
-      : a.hench && a.owner < 0
-        ? '#ffcc53'
-        : '#ff424b'
-    c.beginPath()
-    c.arc(a.x, a.z, (a.hench ? 5 : 8) / s, 0, Math.PI * 2)
-    c.fill()
-    c.stroke()
-  }
   const items = marks(game, me),
     goal = tracked(game, me, items)
   if (goal) {
@@ -154,6 +140,10 @@ export function atlas(canvas, game, me, yaw, large) {
       c.fillText(m.label.toUpperCase(), m.x, m.z - 22)
       c.restore()
     }
+  }
+  for (let i = game.actors.length - 1; i >= 0; i--) {
+    const a = game.actors[i]
+    if (a !== me && (a.hp || a.downBy === me.id)) mapMarker(c, me, a, s, !large)
   }
   c.translate(me.x, me.z)
   c.rotate(yaw)

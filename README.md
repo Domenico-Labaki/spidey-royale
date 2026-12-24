@@ -2,7 +2,7 @@
 
 [Play in your browser](https://domenico-labaki.github.io/spidey-royale/)
 
-A rooftop battle royale inspired by the GIN 421 Night Shift lab. Set a callsign and pick a fighter. Your browser remembers your callsign, fighter and anonymous player ID. No sign-in is required. Clearing site storage creates a new identity.
+A rooftop battle royale set in New York City. Set a callsign and pick a fighter. Your browser remembers your callsign, fighter and anonymous player ID. No sign-in is required. Clearing site storage creates a new identity.
 
 ## Play
 
@@ -13,27 +13,32 @@ A rooftop battle royale inspired by the GIN 421 Night Shift lab. Set a callsign 
 
 ## Keyboard-first controls
 
-Choose a fighter with the left and right arrows and a mode with up and down. Press Enter to play. The camera follows your movement. The arrow keys also let you look around during play.
+Open **Controls** from the title screen or the **Esc** menu. Choose **Classic** or **M N B**. To customize either layout, select an action and press a letter. Choosing an assigned key swaps the two actions. The browser remembers your layout. At the title screen, choose a fighter with the left and right arrows and a mode with up and down. Press Enter to play.
 
-| Action | Keyboard | Gamepad |
-| --- | --- | --- |
-| Move, steer, swim | WASD | Left stick |
-| Swing or glide | Hold Space, steer with A and D | Hold RT |
-| Jump or air dash | Tap Shift | A |
-| Climb | Hold W + Shift against a wall | Hold A into the wall |
-| Dive | Shift + S | LT |
-| Strike or launch | J or K | X or Y |
-| Ranged move or signature | Shift + J or Shift + K | LB or D-pad up |
-| Interact, recruit or spend a power | E | RB to interact, D-pad down for power |
-| Dodge | Shift + E | B |
-| Map and objectives | M, then E to cycle | View, D-pad right |
-| Move list and menu | Esc | Menu |
+| Action | Classic | M N B | Gamepad |
+| --- | --- | --- | --- |
+| Move, steer the camera and swim | WASD or arrows | WASD or arrows | Left stick |
+| Swing or glide | Hold Space | Hold Space | Hold RT |
+| Jump or air dash | Tap Shift | Tap Shift | A |
+| Climb | Shift + W or Shift + ↑ at a wall | Shift + W or Shift + ↑ at a wall | Hold A into the wall |
+| Dive | Shift + S or Shift + ↓ | Shift + S or Shift + ↓ | LT |
+| Strike or launch | J or K | M or N | X or Y |
+| Ranged move or signature | Shift + J or Shift + K | Shift + M or Shift + N | LB or D-pad up |
+| Interact, recruit or spend a power | E | B | RB to interact, D-pad down for power |
+| Dodge | Shift + E | Shift + B | B |
+| Map | M | G | View |
+| Next objective | T or E on map | T or B on map | D-pad right |
+| Move list or menu | B or Esc | L or Esc | Menu |
 
-Hold Space to catch a roof and build momentum. Release as you rise to gain height. Move into water to swim. Hold Space while swimming for more speed or tap Shift to leap out. Hold J for assisted strikes. Try **K J J K** to launch, chase and slam. Every fighter has 22 unlocked sequences. Use the move list to see how each sequence works for your fighter.
+Hold Space to catch a roof and build momentum. Release as you rise to gain height. Move into water to swim. Hold Space while swimming for more speed or tap Shift to leap out. Hold strike for assisted attacks. Try **K J J K** in Classic or **N M M N** in M N B to launch, chase and slam. Every fighter has 22 unlocked sequences. The move list updates when you change keys.
+
+Human opponents have a red PLAYER tag and a white ring on the map. Bots have a BOT tag and a hollow marker. Small dots show neutral bandits in gold, your crew in teal and enemy guards in orange.
 
 ## Explore New York
 
-Select **Solo** and enable **Free roam**. Open the map with M. Use the numbered shortcuts 1–8 for fast travel, or Tab and Enter to select a map control. Switch between Manhattan, the five boroughs and a close view. Fast travel is disabled in competitive play.
+Select **Solo** and enable **Free roam**. Open the map with M in Classic or G in M N B. Use the numbered shortcuts 1–8 for fast travel, or Tab and Enter to select a map control. Switch between Manhattan, the five boroughs and a close view. Fast travel is disabled in competitive play.
+
+The loading percentage tracks completed startup files and final setup. On supported browsers the game caches the client and visited districts. A subsequent launch checks the small HTML page for updates. The browser may evict stored files, and online matches always need a connection.
 
 The battle ring, starting positions and city activities are centered on Manhattan. A Web Worker draws nearby neighborhoods as you move through the other boroughs. The server loads collision data for active rooms. An initial visit may briefly show loading while the browser fetches that area.
 
@@ -46,6 +51,7 @@ Walk or fly close to collect one temporary power. Spend it before collecting ano
 Use Node.js 24 and run `npm ci`. Start the WebSocket server with `npm start`, then run `npm run dev` in another terminal. The server defaults to port 8787. Practice and free roam run without a server.
 
 - `npm test` runs deterministic Node tests for traversal, combat, discovery, multiplayer and scoring.
+- `npm run test:browser` builds a production preview and verifies the M N B controls, remapping, move list and saved boroughs with a fresh Chrome profile. Install Chrome or set `CHROME_CHANNEL` to a locally installed Playwright Chromium channel.
 - `npm run build` writes the static GitHub Pages client to `dist/`.
 - `npm run bench -- 2 12 off` and `npm run bench -- 10 15 off` exercise the running local server with simulated clients. Each measurement reports server-to-client application traffic. Browser, transport, TLS and HTTP overhead vary.
 

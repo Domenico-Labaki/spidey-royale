@@ -1,10 +1,11 @@
 import * as T from 'three'
 import { beacons, waypoint } from './beacons.js'
 import { city, halo } from './city.js'
-import { rig } from './rig.js'
+import { rig, fighterScale, henchmanScale } from './rig.js'
 import { floor, clamp, chooseAnchor } from './island.js'
 import { heroes } from './fighters.js'
-import { canRecruit, dist, friendly, waterline } from './sim.js'
+import { nameplate } from './markers.js'
+import { dist, waterline } from './sim.js'
 const { sin, cos, PI, exp, hypot } = Math
 const V = T.Vector3
 export function view(canvas, overlay) {
@@ -156,7 +157,7 @@ export function view(canvas, overlay) {
     })
     gpu.render(portraits, lens)
   }
-  const shadowGeo = new T.PlaneGeometry(3.5, 3.5).rotateX(-PI / 2),
+  const shadowGeo = new T.PlaneGeometry(1.52, 1.39).rotateX(-PI / 2),
     shadowMat = new T.MeshBasicMaterial({
       color: 0x090519,
       map: glow,
@@ -166,7 +167,7 @@ export function view(canvas, overlay) {
   const fx = []
   function burst(a, k, boom = false) {
     const col = heroes[k].glow
-    fx.push({ x: a.x, y: a.y + 1, z: a.z, age: 0, col, boom })
+    fx.push({ x: a.x, y: a.y + fighterScale, z: a.z, age: 0, col, boom })
     shake = reduced.matches ? 0 : boom ? 0.23 : 0.095
   }
   const ropeMat = new T.LineBasicMaterial({ color: 0xefffff })
@@ -202,7 +203,8 @@ export function view(canvas, overlay) {
       }
     })
   }
-  const fighterBounds = new T.Sphere(new V(), 4)
+  const plates = []
+  const fighterBounds = new T.Sphere(new V(), 2.1)
   const tmp = new V(),
     look = new V(),
     ideal = new V()
@@ -217,58 +219,14 @@ export function view(canvas, overlay) {
     if (tmp.z > 1 || tmp.z < 0) return null
     return [((tmp.x + 1) * w) / 2, ((1 - tmp.y) * h) / 2]
   }
-  function label(a, me, m, targeted) {
-    let [x, y] = project(m.p.x, m.p.y + 2.67, m.p.z) || []
-    if (!x || x < 15 || x > w - 15 || y < 35 || y > h) return
-    const r = dist(a, me),
-      ally = friendly(me, a),
-      neutral = a.hench && a.owner === -1
-    ctx.fillStyle = ally ? '#3fffd0' : neutral ? '#ffd253' : '#ff655c'
-    ctx.beginPath()
-    ctx.moveTo(x, y)
-    ctx.lineTo(x - 5, y - 7)
-    ctx.lineTo(x + 5, y - 7)
-    ctx.fill()
-    if (r > 65) return
-    if (targeted && a.hp) {
-      ctx.strokeStyle = '#fff'
-      ctx.lineWidth = 2
-      ctx.beginPath()
-      for (const sign of [-1, 1]) {
-        ctx.moveTo(x + sign * 25, y - 18)
-        ctx.lineTo(x + sign * 29, y - 13)
-        ctx.lineTo(x + sign * 25, y - 8)
-      }
-      ctx.stroke()
-    }
-    ctx.font = 'bold 13px Barlow, sans-serif'
-    ctx.textAlign = 'center'
-    ctx.shadowColor = '#08081a'
-    ctx.shadowBlur = 4
-    ctx.fillText(
-      canRecruit(me, a) ? 'RECRUIT' : !a.hp ? 'DOWN' : a.name,
-      x,
-      y - 19,
-    )
-    ctx.shadowBlur = 0
-    ctx.fillStyle = '#120e24'
-    ctx.fillRect(x - 21, y - 15, 42, 4)
-    ctx.fillStyle = ally ? '#3fffd0' : neutral ? '#ffd253' : '#ff655c'
-    ctx.fillRect(
-      x - 21,
-      y - 15,
-      (42 * a.hp) / (a.hench ? 42 : heroes[a.k].hp),
-      4,
-    )
-  }
   function game(g, id, yaw, pitch, t, dt, manual = false, target = null) {
     if (g !== session) init(g, id)
     const me = g.actors[id],
       focus = me.hp ? me : g.actors.find((a) => !a.hench && a.hp) || me
-    const speed = hypot(focus.vx, focus.vz, focus.vy),
+    const speed = hypot(focus.vx, focus.vz, focus.vy * 0.55),
       s = sin(yaw),
       c = cos(yaw)
-    const f = clamp(speed / 54, 0, 1)
+    const f = clamp(speed / 37, 0, 1)
     const m0 = models[focus.id]
     if (m0 !== session.watched || m0.p.distanceTo(focus) > 60) {
       camReady = false
@@ -295,9 +253,11 @@ export function view(canvas, overlay) {
         Math.atan2(sin(ry - m.y), cos(ry - m.y)) *
         (camReady ? 1 - exp(-dt * 17) : 1)
       m.root.rotation.y = m.y
-      m.root.scale.setScalar(a.hench ? 0.92 : a === focus ? 1.13 : 1.09)
+      m.root.scale.setScalar(a.hench ? henchmanScale : fighterScale)
+      if (a.ground && a.y === 0) m.root.position.y += 0.022
       m.pose(a, t)
-      m.shadow.position.set(p.x, floor(p.x, p.z) + 0.19, p.z)
+      const deck = floor(p.x, p.z)
+      m.shadow.position.set(p.x, deck ? deck + 0.012 : 0.048, p.z)
       m.shadow.visible =
         !a.swimming && p.y >= 0 && p.y - m.shadow.position.y < 8
       m.line.visible = !!a.rope
@@ -337,15 +297,15 @@ export function view(canvas, overlay) {
         roll) *
       ease
     lead +=
-      ((manual ? 0 : clamp(anchorSide * 1.38 + sideways * 0.016, -1.25, 1.25)) -
+      ((manual ? 0 : clamp(anchorSide * 0.68 + sideways * 0.012, -0.62, 0.62)) -
         lead) *
       ease
     rise +=
-      ((focus.swimming ? 0.72 : focus.climbing ? 1.78 : 1.52 + lift * 0.53) -
+      ((focus.swimming ? 0.31 : focus.climbing ? 0.84 : 0.71 + lift * 0.24) -
         rise) *
       ease
     pullback += (f - pullback) * (camReady ? 1 - exp(-dt * 5) : 1)
-    const camDist = 5.15 + pullback * (1.4 + motion * 1.5)
+    const camDist = 2.72 + pullback * (0.58 + motion * 0.72)
     const down = clamp(pitch + 0.19 + tilt, -1.05, 1.2)
     look.set(p.x + c * lead, p.y + rise, p.z + s * lead)
     ideal.set(-s * cos(down), sin(down), c * cos(down)).multiplyScalar(camDist)
@@ -353,21 +313,22 @@ export function view(canvas, overlay) {
     for (let i = 0.06; i <= 1; i += 0.045) {
       // While swimming the target sits below street level. Ignore an empty
       // lot in this raycast or the camera collapses into the swimmer's head.
-      const roof = floor(look.x + ideal.x * i, look.z + ideal.z * i, 0.26)
+      const roof = floor(look.x + ideal.x * i, look.z + ideal.z * i, 0.13)
       const height = roof || (focus.swimming ? waterline : 0)
-      if (height > look.y + ideal.y * i - 0.22) {
+      if (height > look.y + ideal.y * i - 0.11) {
         reach = Math.max(0.065, i - 0.05)
         break
       }
     }
     extension = Math.min(reach, extension + (reach - extension) * ease)
     ideal.multiplyScalar(extension).add(look)
-    ideal.y = Math.max(ideal.y, 0.72 + floor(ideal.x, ideal.z))
+    const surface = floor(ideal.x, ideal.z) || (focus.swimming ? waterline : 0)
+    ideal.y = Math.max(ideal.y, 0.34 + surface)
     camera.position.copy(ideal)
     m0.root.visible = extension >= 0.18
     if (shake > 0) {
-      camera.position.x += sin(t * 159) * shake
-      camera.position.y += cos(t * 153) * shake
+      camera.position.x += sin(t * 159) * shake * 0.45
+      camera.position.y += cos(t * 153) * shake * 0.45
       shake = Math.max(0, shake - dt * 1.55)
     }
     if ((focus.trip || focus.onFerry) && p.z > 1670) {
@@ -376,7 +337,7 @@ export function view(canvas, overlay) {
     }
     camera.lookAt(look)
     camera.rotateZ(roll)
-    camera.fov = reduced.matches ? 67 : 62 + pullback * 15
+    camera.fov = reduced.matches ? 65 : 61 + pullback * 10
     camera.updateProjectionMatrix()
     camReady = true
     ring.visible = g.mode !== 'roam'
@@ -390,17 +351,31 @@ export function view(canvas, overlay) {
     for (const m of models) {
       if (m === m0 || !m.group.visible) continue
       fighterBounds.center.copy(m.p)
-      fighterBounds.center.y += 1
+      fighterBounds.center.y += fighterScale
       m.root.visible = frustum.intersectsSphere(fighterBounds)
     }
     updateCity(t, camera, focus, frustum)
     gpu.clear()
     gpu.render(scene, camera)
     ctx.clearRect(0, 0, w, h)
-    for (const a of g.actors)
+    // Reserve space for the active route, then human players before bots and crew.
+    plates.length = 0
+    const route = waypoint(ctx, goal, focus, project, yaw, w, h)
+    if (route) plates.push(route)
+    for (const a of g.actors) {
       if (a !== focus && models[a.id].group.visible)
-        label(a, focus, models[a.id], a === target)
-    waypoint(ctx, goal, focus, project, yaw, w, h)
+        nameplate(
+          ctx,
+          project,
+          a,
+          focus,
+          models[a.id],
+          a === target,
+          w,
+          h,
+          plates,
+        )
+    }
     const steer = Number(!!(focus.held & 8)) - Number(!!(focus.held & 4))
     const anchor =
       focus.k !== 3 &&
@@ -419,7 +394,7 @@ export function view(canvas, overlay) {
       }
     }
     if (focus.flame) {
-      const pt = project(p.x, p.y + 1, p.z)
+      const pt = project(p.x, p.y + fighterScale, p.z)
       if (pt)
         for (let j = 0; j < 38; j++) {
           const a = t * 4 + j,

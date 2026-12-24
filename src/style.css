@@ -1146,3 +1146,51 @@ kbd {
   padding: 10px 16px;
   justify-self: center;
 }
+.layouts button {
+  padding: 12px 4px;
+}
+.bindingGrid {
+  display: grid;
+  grid-template-columns: repeat(3, 1fr);
+  gap: 6px;
+  margin-top: 12px;
+}
+.bindingGrid button {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  background: #ffffff0d;
+  padding: 10px 12px;
+  font-size: 16px;
+}
+.bindingGrid button.listening,
+.bindingGrid button:hover {
+  background: #ffd34c20;
+}
+.bindingGrid button.listening kbd {
+  background: var(--gold);
+}
+#keyNote {
+  font-size: 14px;
+  color: #b8c6e0;
+}
+dialog:has(.bindingGrid) .row b {
+  flex-shrink: 0;
+}
+@media (max-width: 620px) {
+  .bindingGrid {
+    grid-template-columns: repeat(2, 1fr);
+  }
+  .bindingGrid button {
+    font-size: 14px;
+    padding: 8px 5px;
+  }
+}
+.mapLegend {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: center;
+  gap: 3px 16px;
+  margin-top: 5px;
+  font-size: 14px;
+}

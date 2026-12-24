@@ -8,7 +8,7 @@
     />
     <meta name="theme-color" content="#140f28" />
     <link rel="preload" href="./suit.bin" as="fetch" crossorigin />
-    <title>Spidey Royale • Night Shift</title>
+    <title>Spidey Royale</title>
     <link rel="icon" href="./mark.svg" />
   </head>
   <body>
@@ -17,7 +17,7 @@
     <main id="home">
       <header>
         <div class="brand">
-          <img src="./mark.svg" alt="" /> NIGHT SHIFT
+          <img src="./mark.svg" alt="" /> SPIDEY ROYALE
           <span class="tag">NYC</span>
         </div>
         <nav>
@@ -135,10 +135,10 @@
     </dialog>
     <aside id="notice" hidden></aside>
     <div id="loading" role="status">
-      <div><img src="./mark.svg" alt="" /> Night Shift</div>
+      <div><img src="./mark.svg" alt="" /> New York City</div>
       <strong>Spidey <span>Royale</span></strong>
-      <small id="loading-label">Loading the skyline…</small>
-      <progress aria-label="Downloading the game"></progress>
+      <small id="loading-label">Loading the skyline · 0%</small>
+      <progress max="100" value="0" aria-label="Loading the game"></progress>
       <button id="reloadGame" hidden>Retry</button>
     </div>
     <script>
@@ -149,23 +149,34 @@
         const label = document.getElementById('loading-label')
         const resources = [
           ...document.querySelectorAll(
-            'link[rel=modulepreload],link[rel=preload][as=fetch],script[type=module][src]',
+            'link[rel=modulepreload],link[rel=stylesheet],link[rel=preload][as=fetch],script[type=module][src]',
           ),
         ].map((e) => e.href || e.src)
+        // Reserve the last step for decoding city data and starting WebGL.
+        let observer
         const update = () => {
-          if (panel.hidden) return
+          if (panel.hidden || !resources.length) return
           const done = resources.filter(
             (url) => performance.getEntriesByName(url).length,
           ).length
-          if (done && resources.length > 1) {
-            meter.max = resources.length + 1
-            meter.value = done
-            label.textContent =
-              done === resources.length
-                ? 'Preparing the city…'
-                : 'Loading the city · ' + done + ' / ' + resources.length
-          }
-          setTimeout(update, 250)
+          meter.value = Math.round((94 * done) / resources.length)
+          label.textContent =
+            (done === resources.length
+              ? 'Preparing the city'
+              : 'Loading the city') +
+            ' · ' +
+            meter.value +
+            '%'
+        }
+        if ('PerformanceObserver' in window) {
+          observer = new PerformanceObserver(update)
+          observer.observe({ entryTypes: ['resource'] })
+        }
+        panel.ready = () => {
+          observer?.disconnect()
+          meter.value = 100
+          label.textContent = 'Ready · 100%'
+          panel.hidden = true
         }
         retry.onclick = () => location.reload()
         setTimeout(() => {

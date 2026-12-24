@@ -1,7 +1,7 @@
 import { test } from 'node:test'
 import assert from 'node:assert/strict'
 import { Arena, dist, integrate } from '../src/sim.js'
-import { chains, move, heroes } from '../src/fighters.js'
+import { chains, move, heroes, buttons } from '../src/fighters.js'
 import { encode, decode } from '../src/wire.js'
 const players = [
   { name: 'One', k: 0 },
@@ -97,14 +97,20 @@ for (let k = 0; k < 4; k++) {
     },
   )
   test(
-    heroes[k].name + ' crosses blocks without tunneling or teleporting',
+    heroes[k].name +
+      ' crosses blocks with explicit climbs, without tunneling or teleporting',
     () => {
       const g = new Arena([{ name: 'Traversal', k }], 'roam')
       const a = g.actors[0],
         start = a.z
-      for (let i = 0; i < 450; i++) {
+      // At the lower travel speed this route takes longer. Reaching a
+      // facade now requires a deliberate climb before continuing.
+      for (let i = 0; i < 900; i++) {
         const old = a.y
-        integrate(a, { mask: 17, yaw: 0 })
+        integrate(a, {
+          mask: a.wall ? buttons.W | buttons.Climb : buttons.W | buttons.Space,
+          yaw: 0,
+        })
         assert.ok(a.y >= floor(a.x, a.z))
         assert.ok(a.y - old < 2.5)
       }

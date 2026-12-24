@@ -1,4 +1,5 @@
 import * as T from 'three'
+import { tower, tiersFor, cladding, tradeTower } from './architecture.js'
 import { blocks } from './island.js'
 import { shopSpan, wallWinding } from './facades.js'
 import { sunlight } from './daylight.js'
@@ -154,10 +155,27 @@ export function skyline(scene, wall, shadow) {
       glint+=vec3(.7,.61,.47)*pow(spec,96.)*proximity;
     }
     surface+=glass*glint;
-    if(world.y<2.92 && storefront>=0.){
+    if(id>5.5){
+      vec2 panel=fract(vMapUv*vec2(8.,16.));
+      vec2 edge=abs(panel-.5);
+      vec2 aa=min(fwidth(vMapUv)*vec2(8.,16.),vec2(.24))*.51+.001;
+      if(id<6.5){
+       float strip=1.-smoothstep(.286-aa.x,.286+aa.x,edge.x);
+       float lite=1.-smoothstep(.336-aa.y,.336+aa.y,edge.y);
+       vec3 stone=mix(vec3(.38,.325,.249),vec3(.75,.686,.537),smoothstep(.11,.86,panel.x));
+       vec3 pane=vec3(.025,.055,.08)+glint*.31;
+       surface=mix(stone,mix(vec3(.135,.142,.137),pane,lite),strip);
+      }else{
+       float bar=max(smoothstep(.47-aa.x,.47+aa.x,edge.x),smoothstep(.445-aa.y,.445+aa.y,edge.y));
+       float reflected=smoothstep(.04,.96,world.y/235.)+.16*sin(5.7*ray.x+ray.y*12.);
+       surface=mix(vec3(.028,.101,.163),vec3(.343,.63,.82),reflected)+.33*glint;
+       surface=mix(surface,vec3(.248,.32,.354),.77*bar);
+      }
+    }
+    if(world.y<2.04 && storefront>=0.){
       float shop=mod(id*3.+floor(vMapUv.y*2.+.0005)+floor(storefront),15.);
       if(shop<8.){
-       vec2 scroll=vec2(fract(storefront),world.y/2.92);
+       vec2 scroll=vec2(fract(storefront),world.y/2.04);
        vec2 uvShop=(vec2(mod(shop,2.),3.-floor(shop/2.))+.005+.99*scroll)/vec2(2.,4.);
        surface=texture2D(shopMap,uvShop).rgb*1.34;
       }
@@ -200,43 +218,17 @@ export function skyline(scene, wall, shadow) {
     }
     for (const b of group) {
       const { p, h } = b,
-        style = b.landmark === 'One World Trade' ? 1 : b.landmark ? 0 : b.style
+        kind = tower(b),
+        style = cladding(kind, b.style)
+      if (kind === 'trade') {
+        tradeTower(b, pt, ix, tile.length)
+        continue
+      }
       const direction = wallWinding(p)
       const shade = 0.9 + 0.14 * Math.sin(27 * b.x + 11 * b.z)
       const shape = []
       // Landmark tops use setbacks; the full ground footprint remains unchanged.
-      const empire = b.landmark === 'Empire State',
-        trade = b.landmark === 'One World Trade',
-        chrysler = b.landmark === 'Chrysler'
-      const tiers = empire
-        ? [
-            [0, 1, 1],
-            [0.35, 1, 1],
-            [0.35, 0.71, 0.9],
-            [0.5, 0.71, 0.9],
-            [0.5, 0.48, 0.82],
-            [0.92, 0.48, 0.82],
-            [0.92, 0.32, 0.62],
-            [1, 0.32, 0.62],
-          ]
-        : trade
-          ? [
-              [0, 1, 1],
-              [1, 0.7, 0.7],
-            ]
-          : chrysler
-            ? [
-                [0, 1, 1],
-                [0.35, 1, 1],
-                [0.35, 0.67, 0.67],
-                [0.87, 0.67, 0.67],
-                [0.87, 0.55, 0.55],
-                [1, 0.55, 0.55],
-              ]
-            : [
-                [0, 1, 1],
-                [1, 1, 1],
-              ]
+      const tiers = tiersFor(kind)
       for (let i = 0; i < p.length; i += 2) {
         const j = (i + 2) % p.length,
           x = p[i],
@@ -254,20 +246,24 @@ export function skyline(scene, wall, shadow) {
           const [f, sx, sz] = tiers[k],
             n = tile.length
           pt(
-            b.x + (x - b.x) * sx,
+            b.x +
+              (x - b.x) * sx +
+              (kind === 'vanderbilt' ? Math.max(0, f - 0.83) * 12 : 0),
             f * h,
             b.z + (z - b.z) * sz,
-            direction < 0 ? 0 : t,
-            (f * h - 2.92) / 32 + off,
+            direction < 0 ? 0 : t * (style === 6 ? 1.56 : 1),
+            (f * h - 2.04) / 32 + off,
             style,
             tint,
           )
           pt(
-            b.x + (a - b.x) * sx,
+            b.x +
+              (a - b.x) * sx +
+              (kind === 'vanderbilt' ? Math.max(0, f - 0.83) * 12 : 0),
             f * h,
             b.z + (d - b.z) * sz,
-            direction < 0 ? t : 0,
-            (f * h - 2.92) / 32 + off,
+            direction < 0 ? t * (style === 6 ? 1.56 : 1) : 0,
+            (f * h - 2.04) / 32 + off,
             style,
             tint,
           )

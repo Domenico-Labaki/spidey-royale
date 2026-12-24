@@ -185,9 +185,9 @@ test('the server accepts climb and contextual use through the six-byte input fra
   b.close()
 })
 
-test('old clients are asked to reload before receiving the changed snapshot format', () => {
+test('old clients must reload before using the new simulation', () => {
   const h = harness()
-  for (const v of [1, undefined]) {
+  for (const v of [1, 2, undefined]) {
     const ws = h.player('quick', { protocol: v })
     assert.equal(ws.status, 4000)
     assert.match(ws.reason, /Refresh/)

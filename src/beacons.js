@@ -1,5 +1,5 @@
 import * as T from 'three'
-import { rig } from './rig.js'
+import { rig, fighterScale } from './rig.js'
 import { powers, marks, tracked } from './discovery.js'
 
 const { sin, cos, PI, hypot } = Math
@@ -253,6 +253,8 @@ export function beacons(scene) {
           gliding: a.gliding,
           ground: a.ground,
           wall: a.wall,
+          swimming: a.swimming,
+          climbing: a.climbing,
         })
         while (o.trail.length > 2 && o.trail[1].tick < g.tick - 90)
           o.trail.shift()
@@ -278,11 +280,12 @@ export function beacons(scene) {
         model.root.visible = true
         model.root.position.set(b.x, b.y, b.z)
         model.root.rotation.y = PI - b.yaw
-        model.root.scale.setScalar(1.12)
+        model.root.scale.setScalar(fighterScale)
         model.pose(b, t)
       } else {
         if (!o.aura) {
           o.aura = aura()
+          o.aura.root.scale.setScalar(fighterScale)
           layer.add(o.aura.root)
         }
         o.aura.root.visible = true
@@ -336,4 +339,5 @@ export function waypoint(ctx, goal, p, project, yaw, w, h) {
   ctx.stroke()
   ctx.fill()
   ctx.restore()
+  return { x: x - span, y: y - 32, right: x + span, bottom: y + 6 }
 }

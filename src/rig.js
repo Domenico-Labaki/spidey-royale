@@ -86,6 +86,12 @@ function buildLamp() {
   q.visible = false
   return q
 }
+// A standing rig is about 1.93 local units tall. At street scale the head
+// sits just above a cab roof and the feet clear the raised paving.
+// Portraits are rendered in a separate, unscaled scene.
+export const fighterScale = 0.52
+export const henchmanScale = 0.48
+
 // Three normally propagates world transforms through hidden subtrees.
 // Every rig root recomposes its matrix when it becomes visible again.
 class FighterRoot extends T.Group {

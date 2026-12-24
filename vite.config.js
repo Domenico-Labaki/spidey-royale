@@ -1,3 +1,6 @@
+import { createHash } from 'node:crypto'
+import { readFileSync, readdirSync, writeFileSync } from 'node:fs'
+import { resolve } from 'node:path'
 import { defineConfig } from 'vite'
 import terrain from './src/terrain.json' with { type: 'json' }
 
@@ -9,6 +12,41 @@ const prefix = '\0nyc-footprints-'
 const chunks = Math.ceil(terrain.buildings.length / size)
 export default defineConfig({
   plugins: [
+    {
+      name: 'cache-game',
+      apply: 'build',
+      writeBundle({ dir }, bundle) {
+        if (!dir || !bundle['index.html']) return
+        const assets = [
+          'suit.bin',
+          'mark.svg',
+          ...Object.keys(bundle)
+            .filter((path) => /^assets\/.*\.(js|css|woff2)$/.test(path))
+            .sort(),
+        ]
+        const digest = (paths) => {
+          const h = createHash('sha256')
+          for (const path of paths)
+            h.update(path).update(readFileSync(resolve(dir, path)))
+          return h.digest('hex').slice(0, 16)
+        }
+        const client = digest(['index.html', ...assets])
+        const city = digest(
+          readdirSync(resolve(dir, 'nyc'))
+            .sort()
+            .map((path) => 'nyc/' + path),
+        )
+        const worker = readFileSync(
+          new URL('./src/offline-worker.js', import.meta.url),
+          'utf8',
+        )
+        writeFileSync(
+          resolve(dir, 'sw.js'),
+          `const clientVersion='${client}',cityVersion='${city}',assets=${JSON.stringify(assets)}\n` +
+            worker,
+        )
+      },
+    },
     {
       name: 'pack-manhattan',
       apply: 'build',

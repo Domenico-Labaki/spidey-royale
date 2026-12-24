@@ -4,7 +4,52 @@ export const { parks, roads } = streets
 export const WIDTH = 1536,
   HEIGHT = 5120,
   OFFSET = 600
+
+// Both canvases trace exactly the same roads. Keep their paths until the
+// mini-map has painted, then release them with the completed iterator.
+function roadPaths() {
+  return roads.map((row) => {
+    const path = new Path2D()
+    for (let i = 1; i < row.length; i += 2)
+      path.lineTo(row[i] / 10, row[i + 1] / 10)
+    return [row[0] / 10, path]
+  })
+}
+
+let pending, prepared
+function advance() {
+  const result = pending.next()
+  if (result.done) {
+    prepared = result.value
+    pending = null
+  }
+}
+
+// Paint small batches between menu frames. Starting immediately still delivers
+// the full resolution map on the first playable frame, without a second job.
+function warmMap(deadline) {
+  const end = performance.now() + 2
+  while (pending && deadline.timeRemaining() > 1 && performance.now() < end)
+    advance()
+  if (pending) requestIdleCallback(warmMap)
+}
+
 export function basemap(atlas = false) {
+  if (atlas) {
+    if (!prepared && !pending) pending = paint(true, roadPaths())
+    while (pending) advance()
+    return prepared
+  }
+  const lines = roadPaths()
+  if (!pending && !prepared) {
+    pending = paint(true, lines)
+    if (typeof requestIdleCallback === 'function') requestIdleCallback(warmMap)
+  }
+  return paint(false, lines).next().value
+}
+
+function* paint(atlas, lines) {
+  let batch = 0
   const map = document.createElement('canvas')
   const resolution = atlas ? 1 : 1.5
   map.width = WIDTH * resolution
@@ -43,12 +88,8 @@ export function basemap(atlas = false) {
   for (const p of parks) {
     c.fillStyle = atlas ? '#329572' : '#609048'
     polygon(p, 0.1)
+    if (atlas && ++batch % 128 === 0) yield
   }
-  const lines = roads.map(([w, ...p]) => {
-    const l = new Path2D()
-    for (let i = 0; i < p.length; i += 2) l.lineTo(p[i] / 10, p[i + 1] / 10)
-    return [w / 10, l]
-  })
   for (const [col, d] of atlas
     ? [['#314365', 0]]
     : [
@@ -59,12 +100,16 @@ export function basemap(atlas = false) {
     for (const [w, l] of lines) {
       c.lineWidth = w + d
       c.stroke(l)
+      if (atlas && ++batch % 256 === 0) yield
     }
   }
 
   c.fillStyle = '#163651'
   if (!atlas) c.globalCompositeOperation = 'destination-out'
-  for (const p of lakes) polygon(p)
+  for (const p of lakes) {
+    polygon(p)
+    if (atlas && ++batch % 128 === 0) yield
+  }
   c.restore()
   if (atlas) {
     for (const [x, z, a, b] of bridges) {
@@ -78,6 +123,7 @@ export function basemap(atlas = false) {
     for (const b of blocks) {
       c.fillStyle = b.landmark ? '#ffca40' : b.h > 55 ? '#ecddce' : '#758eac'
       polygon(b.p)
+      if (++batch % 256 === 0) yield
     }
   }
   return map

@@ -125,7 +125,7 @@ export function traversal(k, body, bones, sides, baseHeight) {
       smooth(clamp((1 - phase) / 0.575, 0, 1))
     const attack = a ? beat : 0,
       breath = sin(t * respiration + k + 0.25 * (p.id || 0))
-    const pace = clamp(speed / 15, 0, 1)
+    const pace = clamp(speed / 9.5, 0, 1)
     const approach = 1 - exp(-dt * 14)
     if (!fresh && ground && !previousGround)
       impact = clamp(Math.abs(drop) / 33, 0.16, 1)
@@ -238,7 +238,11 @@ export function traversal(k, body, bones, sides, baseHeight) {
         0.049 * sin((p.x * 0.35 + p.z * 0.94) * 1.9 + 1.39 * t) +
         0.031 * sin((-p.x * 0.61 + p.z * 0.8) * 3.1 - 1.78 * t) +
         0.066 * sin((p.x * 0.86 + p.z * 0.52) * 0.71 + 1.31 * t)
-      const depth = mix(-0.375, -0.114, scull) + heave
+      // Divide out the parent transforms so body heave matches the physical
+      // wave amplitude even for characters of different heights.
+      const depth =
+        mix(-0.375, -0.114, scull) +
+        heave / (body.scale.y * body.parent.scale.y)
       pelvis.position.set(0.038 * stroke, depth + 0.041 * cos(swim * 2), 0)
       pelvis.rotation.set(
         mix(0.29, k === 2 ? 1.08 : 1.137, scull),
@@ -452,7 +456,7 @@ export function traversal(k, body, bones, sides, baseHeight) {
           fist,
           s * (0.315 + width * 0.47 + 0.08 * release),
           pelvis.position.y + 0.67 + 0.314 * pull,
-          0.348 - 0.17 * release,
+          0.392 / body.scale.z - 0.17 * release,
           s,
           -0.25,
           -0.69,

@@ -86,7 +86,7 @@ test('a short stun buffers a hit and an ordinary dodge does not trigger a jump',
   for (let i = 0; i < 8; i++) g.step()
   g.step([{ mask: 2048, yaw: 0 }])
   assert.equal(a.action, 8)
-  assert.ok(a.vy > 0 && a.vy < 8)
+  assert.ok(a.ground && a.vy === 0)
 })
 test('context key prefers recruit or ride to spending a power and never spends twice', () => {
   const g = new Arena(roster, 'royale', 5, false),
@@ -149,7 +149,7 @@ test('running into a wall stays grounded, holding climb ascends, releasing drops
   const drop = { ...p }
   frame(drop, 1, 10)
   assert.ok(!drop.climbing && drop.y < p.y)
-  frame(p, 16385, 80)
+  frame(p, 16385, 110)
   assert.ok(!p.climbing && p.y >= start.h)
 })
 test('surface travel preserves the chosen heading, allows leaping and walks out onto shore', () => {

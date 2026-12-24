@@ -1,5 +1,5 @@
 import * as T from 'three'
-import defs from './bones.json' with { type: 'json' }
+import { limbPairs, skeletonFor } from './anatomy.js'
 import { textile } from './suit.js'
 import { sculpt } from './sculpt.js'
 import { webMask, catGear } from './masks.js'
@@ -105,21 +105,7 @@ export function rig(k, bandit = false, detail = false) {
     root = new FighterRoot(),
     body = new T.Group()
   root.add(body)
-  const bones = {},
-    pivots = {}
-  for (const [name, _, ...poses] of defs) {
-    bones[name] = new T.Bone()
-    bones[name].name = name
-    pivots[name] = new V(...poses[shape])
-  }
-  for (const [name, parent] of defs) {
-    const bone = bones[name]
-    bone.position.copy(pivots[name])
-    if (parent) {
-      bones[parent].add(bone)
-      bone.position.sub(pivots[parent])
-    } else body.add(bone)
-  }
+  const bones = skeletonFor(body, shape)
   const skin = new T.SkinnedMesh(geo, material)
   skin.frustumCulled = false
   body.add(skin)
@@ -135,50 +121,7 @@ export function rig(k, bandit = false, detail = false) {
   if (k === 2) body.scale.set(1.24, 1.08, 1.17)
   if (k === 1) body.scale.set(0.97, 0.973, 0.98)
   const flame = bandit ? null : lamp(bones.hand_r)
-  const sides = [-1, 1].map((s) => {
-    const key = s === 1 ? 'l' : 'r'
-    const [arm, fore, fist, leg, shin, foot] = [
-      'upperarm',
-      'lowerarm',
-      'hand',
-      'thigh',
-      'calf',
-      'foot',
-    ].map((n) => bones[n + '_' + key])
-    const shoulder = fore.position.clone().normalize(),
-      elbow = fist.position.clone().normalize()
-    const armQ = new Q().setFromUnitVectors(shoulder, new V(0, -1, 0))
-    const foreQ = new Q().setFromUnitVectors(
-      elbow.clone().applyQuaternion(armQ),
-      new V(0, -1, 0),
-    )
-    const legQ = new Q().setFromUnitVectors(
-      shin.position.clone().normalize(),
-      new V(0, -1, 0),
-    )
-    const calfQ = new Q().setFromUnitVectors(
-      foot.position.clone().normalize().applyQuaternion(legQ),
-      new V(0, -1, 0),
-    )
-    const fingers = []
-    for (const digit of ['index', 'middle', 'ring', 'pinky'])
-      for (let n = 1; n <= 3; n++)
-        fingers.push(bones[digit + '_0' + n + '_' + key])
-    return {
-      s,
-      arm,
-      fore,
-      fist,
-      leg,
-      shin,
-      foot,
-      armQ,
-      foreQ,
-      legQ,
-      calfQ,
-      fingers,
-    }
-  })
+  const sides = limbPairs(bones)
   const rot = new Q(),
     angles = new T.Euler()
   const rotate = (bone, x, y, z) => {
@@ -285,9 +228,10 @@ export function rig(k, bandit = false, detail = false) {
       })
     }
   }
-  function pose(p, t, menu = false) {
+  function pose(p, t, menu = false, target = null, vault = null) {
+    let clip
     if (menu) portrait(t)
-    else animate(p, t)
+    else clip = animate(p, t, target, vault)
     update?.(p, t, menu)
     if (flame) {
       flame.visible = !!p.flame
@@ -298,6 +242,7 @@ export function rig(k, bandit = false, detail = false) {
           f.rotation.y = t * 3
         }
     }
+    return clip
   }
   function dispose() {
     skeleton.dispose()
@@ -305,5 +250,19 @@ export function rig(k, bandit = false, detail = false) {
     // Release only uniforms/materials created for this individual rig.
     update?.dispose?.()
   }
-  return { root, pose, hand: bones.hand_l, dispose }
+  return {
+    root,
+    pose,
+    hand: bones.hand_l,
+    offHand: bones.hand_r,
+    dispose,
+    socket: (side, kick = false) =>
+      kick
+        ? side > 0
+          ? bones.foot_l
+          : bones.foot_r
+        : side > 0
+          ? bones.hand_l
+          : bones.hand_r,
+  }
 }

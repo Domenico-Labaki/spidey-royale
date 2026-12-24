@@ -12,6 +12,11 @@
     "build": "vite build --base=./",
     "test": "node --test test/*.test.js",
     "test:browser": "npm run build && node test/browser.mjs",
+    "test:peers": "node test/peers.mjs",
+    "test:devices": "node test/devices.mjs",
+    "test:replay": "node test/replay.mjs",
+    "test:seam": "node test/seam.mjs",
+    "test:motion": "node test/motion-stress.mjs",
     "bench": "node test/load.js"
   },
   "dependencies": {

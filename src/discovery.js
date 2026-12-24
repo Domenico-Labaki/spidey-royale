@@ -19,7 +19,7 @@ export const powers = [
     name: 'Rage',
     color: '#ff865f',
     seconds: 6,
-    info: '+5 energy on three rival hits',
+    info: '+3 damage on three unblocked rival hits',
   },
 ]
 const gap = (a, b) => Math.hypot(a.x - b.x, a.y - b.y, a.z - b.z)
@@ -219,7 +219,7 @@ export function absorb(g, p, q, amount) {
     amount -= saved
   }
   if (p.boost === 4 && !q.hench && amount > 0) {
-    p.energy = Math.min(100, p.energy + 5)
+    amount += 3
     if (!--p.uses) p.boost = 0
     g.jobs.version++
   }

@@ -1,7 +1,13 @@
 import { test } from 'node:test'
 import assert from 'node:assert/strict'
 import { Arena, dist, integrate } from '../src/sim.js'
-import { chains, move, heroes, buttons } from '../src/fighters.js'
+import {
+  heroes,
+  buttons,
+  routes,
+  moveByCode,
+  contactTime,
+} from '../src/fighters.js'
 import { encode, decode } from '../src/wire.js'
 const players = [
   { name: 'One', k: 0 },
@@ -22,24 +28,12 @@ for (const fill of [true, false])
       }
     }
   })
-test('all combos resolve and have distinct fighter titles', () => {
-  for (const [seq] of chains)
-    assert.equal(move(seq.slice(0, -1), seq.at(-1))[0], seq)
-  for (const h of heroes) assert.equal(new Set(h.names).size, chains.length)
-})
-test('tether, build speed and release', () => {
-  const p = new Arena(players).actors[0]
-  for (let i = 0; i < 23; i++) integrate(p, { mask: 17, yaw: 0 })
-  assert.ok(p.rope && p.z < 150)
-  integrate(p, { mask: 1, yaw: 0 })
-  assert.ok(!p.rope && p.vy > 0)
-})
 test('bandits can join a human without becoming win contenders', () => {
   const g = new Arena(players, 'royale', 4, false)
-  g.step([{ mask: 512, yaw: 0 }])
+  g.step([{ mask: buttons.Use, yaw: 0 }])
   assert.equal(g.actors[2].owner, -1)
   g.hurt(g.actors[0], g.actors[2], 42)
-  g.step([{ mask: 0, tap: 512, yaw: 0 }])
+  g.step([{ mask: 0, tap: buttons.Use, yaw: 0 }])
   assert.equal(g.actors[2].owner, 0)
   g.actors[1].hp = 0
   g.step()
@@ -48,24 +42,6 @@ test('bandits can join a human without becoming win contenders', () => {
 })
 
 import { floor, battery, torch } from '../src/island.js'
-import { moveDescription } from '../src/fighters.js'
-const duel = (k = 0) => {
-  const g = new Arena(
-    [
-      { name: 'A', k },
-      { name: 'B', k: 1 },
-    ],
-    'royale',
-    421,
-    false,
-  )
-  g.actors.length = 2
-  const [a, b] = g.actors
-  // Isolate the strike logic well above the skyline.
-  Object.assign(a, { x: 30, y: 242, z: 35, ground: false })
-  Object.assign(b, { x: 30, y: 242, z: 30, ground: false })
-  return g
-}
 test('every player can recruit at spawn in a 10-player room', () => {
   const roster = Array.from({ length: 10 }, (_, i) => ({
     name: 'P' + i,
@@ -73,131 +49,16 @@ test('every player can recruit at spawn in a 10-player room', () => {
   }))
   const g = new Arena(roster, 'royale', 99, false)
   for (let i = 0; i < 10; i++) g.hurt(g.actors[i], g.actors[i + 10], 42)
-  g.step(roster.map((_, i) => ({ mask: 512, yaw: g.actors[i].yaw })))
+  g.step(roster.map((_, i) => ({ mask: buttons.Use, yaw: g.actors[i].yaw })))
   for (const p of g.actors.slice(0, 10))
     assert.ok(g.actors.some((a) => a.hench && a.owner === p.id))
 })
-for (let k = 0; k < 4; k++) {
-  test(
-    heroes[k].name +
-      ' follows launchers into aerial strings and dive finishers',
-    () => {
-      const g = duel(k),
-        [a, b] = g.actors
-      for (const [i, tap] of [128, 64, 64, 128].entries()) {
-        const before = b.hp
-        g.step([{ mask: 0, tap, yaw: 0 }])
-        assert.equal(a.combo, 'XZZX'.slice(0, i + 1))
-        assert.ok(b.hp < before)
-        if (i === 0) assert.ok(a.vy > 10 && b.vy > 10)
-        if (i < 3) for (let frame = 0; frame < 7; frame++) g.step()
-      }
-      assert.ok(b.vy < -20)
-      for (const [seq] of chains) assert.ok(moveDescription(k, seq))
-    },
-  )
-  test(
-    heroes[k].name +
-      ' crosses blocks with explicit climbs, without tunneling or teleporting',
-    () => {
-      const g = new Arena([{ name: 'Traversal', k }], 'roam')
-      const a = g.actors[0],
-        start = a.z
-      // At the lower travel speed this route takes longer. Reaching a
-      // facade now requires a deliberate climb before continuing.
-      for (let i = 0; i < 900; i++) {
-        const old = a.y
-        integrate(a, {
-          mask: a.wall
-            ? buttons.W | buttons.Climb
-            : buttons.W | (k === 3 || i % 42 < 33 ? buttons.Space : 0),
-          yaw: 0,
-        })
-        assert.ok(a.y >= floor(a.x, a.z))
-        assert.ok(a.y - old < 2.5)
-      }
-      assert.ok(start - a.z > 400)
-      if (k === 3) assert.ok(a.gliding && !a.rope)
-      else assert.ok(a.casts >= 3)
-    },
-  )
-}
-test('perfect dodge counters incoming attacks in either player order', () => {
-  for (const i of [0, 1]) {
-    const g = duel(),
-      defender = g.actors[i]
-    const start = defender.hp
-    g.step(g.actors.map((p) => ({ mask: p === defender ? 2048 : 64, yaw: 0 })))
-    assert.equal(defender.hp, start)
-    assert.ok(g.actors[1 - i].stun > 0)
-    assert.ok(g.events.some((e) => e.type === 'counter' && e.a === i))
-    assert.ok(defender.cd > 0)
-  }
-})
-test('distinct signature effects, including cross-through and recovery', () => {
-  for (let k = 0; k < 4; k++) {
-    const g = duel(k),
-      [a, b] = g.actors
-    a.energy = 100
-    a.hp -= 20
-    const old = a.hp
-    g.step([{ mask: 1024, yaw: 0 }])
-    assert.ok(b.hp < heroes[1].hp)
-    assert.ok(a.energy < 100)
-    if (k === 0) assert.equal(a.energy, 12)
-    if (k === 1) assert.ok(a.z < b.z && a.inv > 1)
-    if (k === 2) assert.ok(a.hp > old && b.vz > 0)
-    if (k === 3) assert.ok(g.events.some((e) => e.type === 'bomb'))
-  }
-})
-test('the harbor round trip and optional equipment persist correctly', () => {
-  const g = duel(),
-    [a, b] = g.actors
-  Object.assign(a, battery)
-  for (let j = 0; j < 182; j++) g.step([{ mask: j === 0 ? 512 : 0, yaw: 0 }])
-  assert.ok(dist(a, torch) < 5 && a.flame)
-  for (let j = 0; j < 182; j++) g.step([{ mask: j === 0 ? 512 : 0, yaw: 0 }])
-  assert.ok(dist(a, battery) < 3 && a.flame)
-  Object.assign(a, { x: 0, y: 240, z: 0, ground: false })
-  Object.assign(b, { x: 0, y: 240, z: -20, ground: false })
-  g.step([{ mask: 256, yaw: 0 }])
-  assert.ok(b.vz < 0 && b.hp === heroes[b.k].hp - 18)
-})
-test('full bot matches resolve deterministically, including a stable final state', () => {
-  const run = () => {
-    const g = new Arena([], 'royale', 37)
-    while (!g.done && g.tick < 7200) g.step()
-    assert.ok(g.done && g.winner >= 0)
-    const tick = g.tick
-    g.step()
-    assert.equal(g.tick, tick)
-    return [tick, g.winner, g.actors.map((a) => a.hp)]
-  }
-  assert.deepEqual(run(), run())
-})
-
-test('each advertised sequence lands every strike in an uninterrupted aerial duel', () => {
-  const keys = { X: 128, C: 256, Z: 64 }
-  for (let k = 0; k < heroes.length; k++)
-    for (const [seq] of chains) {
-      const game = duel(k)
-      const [a, b] = game.actors
-      for (const key of seq) {
-        const prior = b.hp
-        game.step([{ mask: 0, tap: keys[key], yaw: 0 }])
-        assert.ok(b.hp < prior, heroes[k].name + ' ' + seq)
-        for (let frame = 0; frame < 7; frame++) game.step()
-      }
-      assert.equal(a.combo, seq)
-    }
-})
-
 test('a personal KO reserves the recruit, including across the network, without a crew cap', () => {
   const g = new Arena(players, 'royale', 12, false),
     other = new Arena(players, 'royale', 12, false),
     last = new Map()
   const [me, rival, first] = g.actors
-  const use = { mask: 0, tap: 512, yaw: 0 }
+  const use = { mask: 0, tap: buttons.Use, yaw: 0 }
   const near = { x: me.x, y: me.y, z: me.z }
   Object.assign(rival, near)
   g.hurt(me, first, 41)
@@ -227,10 +88,407 @@ test('crew and ring KOs never earn a bandit and eliminated henchmen cannot fight
   crew.owner = me.id
   g.hurt(crew, enemy, 99)
   g.hurt(neutral, neutral, 99)
-  g.step([{ mask: 512, yaw: 0 }])
+  g.step([{ mask: buttons.Use, yaw: 0 }])
   for (const q of [enemy, neutral]) {
     assert.equal(q.hp, 0)
     assert.equal(q.downBy, -1)
     assert.equal(q.owner, -1)
+  }
+})
+
+import { resolveContacts, prepare } from '../src/combat.js'
+import { trigger } from '../src/discovery.js'
+
+const duel = (k = 0, j = 0) => {
+  const g = new Arena(
+    [
+      { name: 'One', k },
+      { name: 'Two', k: j },
+    ],
+    'royale',
+    421,
+    false,
+  )
+  g.actors.length = 2
+  const [a, b] = g.actors
+  Object.assign(b, { x: a.x, z: a.z - 1.3, y: a.y, yaw: Math.PI })
+  return g
+}
+const tap = (bit, mask = 0, yaw = 0) => ({
+  mask,
+  tap: bit,
+  release: bit & ~mask,
+  yaw,
+})
+const wait = (g, n) => {
+  for (let i = 0; i < n; i++) g.step()
+}
+const ready = (g) => {
+  for (let i = 0; i < 24 && g.actors[0].lock; i++) g.step()
+}
+const press = (g, bit, mask = 0, yaw = 0) => {
+  ready(g)
+  g.step([tap(bit, mask, yaw)])
+  const p = g.actors[0]
+  assert.ok(p.attack, 'new press starts a move')
+  wait(g, p.attack.when - g.tick)
+}
+test('each of the 144 routes is reachable with its advertised precondition, contact and result', () => {
+  for (let k = 0; k < 4; k++) {
+    const book = routes(k)
+    assert.equal(book.length, 36)
+    assert.equal(new Set(book.map((m) => m.name)).size, 36)
+    for (const move of book) {
+      const g = duel(k),
+        [a, b] = g.actors
+      const code = move.code,
+        group = code[0]
+      for (const part of code.replace(/^[agtcw]/, '').replace('d', '')) {
+        if (part === 'J') {
+          prepare(g, a, tap(buttons.Shift))
+          assert.ok(a.pursuit)
+          continue
+        }
+        if (!a.combo) {
+          if (group === 'a') a.ground = false
+          if (group === 't') {
+            a.ground = false
+            a.gliding = k === 3
+            if (k !== 3) a.rope = { x: a.x, y: a.y + 10, z: a.z, len: 10 }
+          }
+          if (group === 'w') a.climbing = true
+          if (group === 'c') {
+            a.counterUntil = 20
+            a.counterTarget = b.id
+          }
+        }
+        const down = group === 'g' && (!a.combo || code === 'gNdN')
+        const before = b.hp
+        const moveInput = tap(buttons[part], down ? buttons.S : 0)
+        prepare(g, a, moveInput)
+        assert.ok(a.attack, heroes[k].name + ' ' + code + ' ' + part)
+        const next = a.attack
+        assert.equal(
+          next.when - g.tick,
+          Math.round(contactTime(a.action, a.combo, k) * 30),
+        )
+        while (g.tick < next.when) {
+          assert.equal(b.hp, before)
+          g.tick++
+          prepare(g, a, { mask: 0, yaw: 0 })
+          resolveContacts(g)
+        }
+        assert.equal(b.hp, before - next.move.damage, code)
+        while (a.lock) {
+          g.tick++
+          prepare(g, a, { mask: 0, yaw: 0 })
+        }
+      }
+      assert.equal(a.combo, code)
+      assert.equal(moveByCode(k, code), move)
+    }
+  }
+})
+test('all sixteen pairings take damage only at the visual contact tick, with no forced pursuit', () => {
+  for (let k = 0; k < 4; k++)
+    for (let j = 0; j < 4; j++) {
+      const g = duel(k, j),
+        [a, b] = g.actors
+      g.step([tap(buttons.M)])
+      const t = a.attack.when
+      while (g.tick < t) {
+        assert.equal(b.hp, 200)
+        g.step()
+      }
+      assert.equal(b.hp, 194)
+      assert.ok(dist(a, b) < 0.75)
+      press(g, buttons.N)
+      assert.ok(a.ground && b.vy > 0)
+      g.step([tap(buttons.Shift)])
+      assert.ok(a.vy > 0 && a.pursuit)
+      press(g, buttons.M)
+      assert.equal(a.combo, 'MNJM')
+      assert.ok(dist(a, b) > 0.45, 'avoid overlapping during pursuit')
+      press(g, buttons.N)
+      assert.equal(a.combo, 'MNJMN')
+      assert.ok(b.vy < 0)
+    }
+})
+test('unboosted equal fighters survive seven full sequences and fall on the eighth', () => {
+  for (let k = 0; k < 4; k++) {
+    const g = duel(k, k),
+      [a, b] = g.actors
+    const spot = { x: a.x, z: a.z, y: a.y }
+    for (let i = 1; i <= 8; i++) {
+      Object.assign(a, spot, { vx: 0, vz: 0 })
+      Object.assign(b, spot, { z: spot.z - 1.6, vx: 0, vz: 0 })
+      for (let n = 0; n < 3; n++) press(g, buttons.M)
+      assert.equal(b.hp, 200 - 25 * i, 'fighter ' + k + ' sequence ' + i)
+      assert.equal(g.done, i === 8)
+      wait(g, 30)
+    }
+    assert.equal(g.winner, 0)
+  }
+})
+test('fresh presses buffer once and held attacks never repeat', () => {
+  const g = duel(),
+    [a, b] = g.actors
+  for (let i = 0; i < 38; i++) g.step([{ mask: buttons.M, yaw: 0 }])
+  assert.equal(b.hp, 194)
+  g.step([tap(buttons.M)])
+  g.step([tap(buttons.M)])
+  wait(g, 20)
+  assert.equal(a.serial, 3)
+  assert.equal(b.hp, 181)
+})
+test('lost contact clears a queued follow-up and a crossing bandit cannot steal target', () => {
+  const g = duel(),
+    [p, q] = g.actors
+  g.step([tap(buttons.M)])
+  g.step([tap(buttons.N)])
+  q.x += 9
+  wait(g, 10)
+  assert.equal(q.hp, 200)
+  assert.equal(p.serial, 1)
+  Object.assign(q, { x: p.x, z: p.z - 1, y: p.y, vy: 0, ground: true })
+  press(g, buttons.M)
+  const r = { ...q, id: 2, hench: true, bot: false, z: p.z - 0.4 }
+  g.actors.push(r)
+  press(g, buttons.M)
+  assert.equal(p.focus, q.id)
+  assert.equal(r.hp, 194)
+  assert.equal(q.hp, 187)
+})
+test('grip branches, heading captured at press, expiration and interrupt release', () => {
+  for (const end of ['attack', 'throw', 'drop', 'hit']) {
+    const g = duel(),
+      [p, q] = g.actors
+    press(g, buttons.N, buttons.S)
+    assert.equal(p.grip, 1)
+    assert.equal(q.grippedBy, 0)
+    if (end === 'attack') press(g, buttons.M)
+    if (end === 'throw') {
+      press(g, buttons.N, 0, Math.PI / 2)
+      assert.ok(q.vx > 10)
+    }
+    if (end === 'drop') wait(g, 21)
+    if (end === 'hit') g.hurt(q, p, 200)
+    assert.equal(p.grip, -1)
+    assert.equal(q.grippedBy, -1)
+  }
+})
+test('timed dodge opens a fresh counter in either order without auto retaliation', () => {
+  for (const i of [0, 1]) {
+    const g = duel(),
+      a = g.actors[i],
+      b = g.actors[1 - i]
+    const order = []
+    order[i] = tap(buttons.M, 0, a.yaw)
+    g.step(order)
+    wait(g, a.attack.when - g.tick - 2)
+    const def = []
+    def[b.id] = tap(buttons.B, 0, b.yaw)
+    g.step(def)
+    wait(g, 1)
+    assert.equal(a.hp, 200)
+    assert.equal(b.hp, 200)
+    assert.ok(b.counterUntil > g.tick)
+    def[b.id] = tap(buttons.M, 0, b.yaw)
+    g.step(def)
+    assert.equal(b.combo, 'cM')
+    wait(g, 4)
+    assert.ok(a.hp < 200)
+  }
+})
+test('Guard equals or exceeds damage protects traversal, overflow always interrupts', () => {
+  for (const kind of ['rope', 'gliding', 'ledge', 'climbing'])
+    for (const uses of [8, 6, 5]) {
+      const g = duel(),
+        [a, b] = g.actors
+      b.item = 2
+      trigger(g, b)
+      b.uses = uses
+      prepare(g, a, tap(buttons.M))
+      b[kind] =
+        kind === 'rope' || kind === 'ledge'
+          ? { x: b.x, y: b.y + 4, z: b.z }
+          : true
+      g.tick = a.attack.when
+      resolveContacts(g)
+      assert.equal(b.hp, uses >= 6 ? 200 : 199)
+      assert.equal(!!b[kind], uses >= 6)
+      assert.equal(b.stun > 0, uses < 6)
+    }
+})
+test('committed simultaneous attacks end in a draw and a shield can leave one survivor', () => {
+  for (const shield of [false, true]) {
+    const g = duel(),
+      [a, b] = g.actors
+    a.hp = b.hp = 1
+    if (shield) {
+      b.item = 2
+      trigger(g, b)
+    }
+    g.step([tap(buttons.M), tap(buttons.M, 0, Math.PI)])
+    wait(g, 10)
+    assert.ok(g.done)
+    assert.equal(g.draw, !shield)
+    if (!shield) assert.equal(a.place, b.place)
+    assert.equal(g.winner, shield ? 1 : -1)
+  }
+})
+test('the old cutoff cannot award a win, and a closed ring harms fighters at its center', () => {
+  const g = duel()
+  g.tick = 236 * 30
+  g.step()
+  assert.equal(g.done, false)
+  for (const p of g.actors) Object.assign(p, g.finish, { y: 240, hp: 1 })
+  g.tick = 270 * 30 - 1
+  g.step()
+  assert.equal(g.ring.r, 0)
+  assert.ok(g.draw)
+})
+test('seeded full matches have identical outcomes and freeze on completion', () => {
+  const run = () => {
+    const g = new Arena([], 'royale', 37)
+    while (!g.done && g.tick < 8500) g.step()
+    assert.ok(g.done)
+    const t = g.tick
+    g.step()
+    assert.equal(g.tick, t)
+    return [t, g.winner, g.actors.map((p) => [p.x, p.y, p.z, p.hp, p.damage])]
+  }
+  assert.deepEqual(run(), run())
+})
+test('harbor travel resets motion and keeps the discovery through a round trip', () => {
+  const g = duel(),
+    [a] = g.actors
+  Object.assign(a, battery)
+  for (const target of [torch, battery]) {
+    g.step([tap(buttons.Use)])
+    wait(g, 181)
+    assert.ok(dist(a, target) < 5 && a.flame)
+  }
+})
+test('crew strikes cannot restart a shared stun deadline and one buffered cast survives the deadline tick', () => {
+  for (const defender of [0, 1]) {
+    const g = duel()
+    const q = g.actors[defender],
+      p = g.actors[1 - defender]
+    const [at] = g.actors
+    const origin = { x: at.x, z: at.z, y: at.y }
+    Object.assign(q, origin, { yaw: 0 })
+    Object.assign(p, origin, { z: origin.z - 1, yaw: Math.PI })
+    const hit = (owner) => {
+      const move = moveByCode(0, 'M')
+      owner.attack = {
+        move,
+        target: q.id,
+        when: g.tick + 1,
+        heading: Math.PI,
+        serial: 1,
+        reach: move.reach,
+      }
+      owner.combo = move.code
+      owner.window = 0.8
+    }
+    const crew = [2, 3].map((id) => ({
+      ...p,
+      id,
+      owner: p.id,
+      hench: true,
+      bot: false,
+    }))
+    g.actors.push(...crew)
+    hit(p)
+    g.step()
+    const deadline = q.stunCap
+    assert.equal(deadline, g.tick + 20)
+    const initialHp = q.hp
+    while (g.tick < deadline) {
+      const orders = []
+      if (g.tick === 3) orders[q.id] = tap(buttons.Space)
+      if (g.tick % 4 === 0) hit(crew[(g.tick / 4) % 2])
+      g.step(orders)
+      if (g.tick < deadline) {
+        assert.equal(q.stunCap, deadline)
+        assert.equal(q.casts, 0)
+      }
+    }
+    assert.ok(q.hp < initialHp)
+    assert.equal(q.stun, 0)
+    assert.equal(q.casts, 1)
+    assert.ok(q.rope)
+    wait(g, 5)
+    assert.equal(q.casts, 1)
+  }
+})
+test('an early pursuit is conditional on a real launch and a missed swing never refires', () => {
+  for (const miss of [true, false]) {
+    const g = duel(),
+      [p, q] = g.actors
+    press(g, buttons.M)
+    ready(g)
+    g.step([tap(buttons.N)])
+    wait(g, 2)
+    g.step([tap(buttons.Shift)])
+    if (miss) q.z -= 12
+    wait(g, 4)
+    assert.equal(p.pursuit, !miss)
+    assert.equal(p.ground, miss)
+  }
+})
+
+import { focusedOpponent } from '../src/combat.js'
+test('a buffered strike will not jump to a different target without new steering', () => {
+  for (const redirect of [false, true]) {
+    const g = duel(),
+      [p, q] = g.actors
+    press(g, buttons.M)
+    assert.equal(focusedOpponent(g, p), q)
+    const r = { ...q, id: 2, x: p.x + 1.4, y: p.y, z: p.z, bot: false }
+    g.actors.push(r)
+    g.step([tap(buttons.M, redirect ? buttons.D : 0)])
+    assert.ok(p.queued)
+    q.z -= 20
+    assert.equal(focusedOpponent(g, p), null)
+    wait(g, 9)
+    assert.equal(r.hp, redirect ? 187 : 194)
+    assert.equal(p.serial, redirect ? 2 : 1)
+    assert.equal(focusedOpponent(g, p), redirect ? r : null)
+    r.hp = 0
+    assert.equal(focusedOpponent(g, p), null)
+  }
+})
+
+test('simultaneous attacks spend Guard against launch before light damage in either join order', () => {
+  for (const reversed of [true, false]) {
+    const g = duel(),
+      [p, q] = g.actors
+    const r = { ...p, id: 2, x: p.x + 0.6, name: 'Third' }
+    g.actors.push(r)
+    const [launcher, jab] = reversed ? [r, p] : [p, r]
+    Object.assign(q, { boost: 2, uses: 5 })
+    for (const [a, code] of [
+      [launcher, 'MN'],
+      [jab, 'M'],
+    ]) {
+      const move = moveByCode(a.k, code)
+      a.combo = code
+      a.attack = {
+        move,
+        when: g.tick,
+        serial: ++a.serial,
+        reach: move.reach,
+        target: q.id,
+      }
+    }
+    resolveContacts(g)
+    assert.equal(q.hp, 194)
+    assert.equal(q.vy, 0)
+    assert.equal(q.ground, true)
+    assert.equal(q.boost, 0)
+    assert.equal(launcher.confirmed, false)
+    assert.equal(jab.confirmed, true)
   }
 })

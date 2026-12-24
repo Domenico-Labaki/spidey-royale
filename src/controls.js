@@ -1,141 +1,165 @@
-import { buttons } from './fighters.js'
-import { classic } from './layout.js'
-// Keep the original combo identifiers and action bits for all input devices.
-const base = {
-  KeyW: buttons.W,
-  KeyS: buttons.S,
-  KeyA: buttons.A,
-  KeyD: buttons.D,
-  Space: buttons.Space,
-  // Earlier keyboard bindings still work.
-  KeyZ: buttons.Z,
-  KeyX: buttons.X,
-  KeyC: buttons.C,
-  KeyR: buttons.R,
-  KeyQ: buttons.Q,
-  KeyF: buttons.F,
-  KeyV: buttons.Ctrl,
-}
-const modifier = (code) => code === 'ShiftLeft' || code === 'ShiftRight'
-export const keyNames = {
-  pad: { Z: 'X', X: 'Y', C: 'LB', Q: '↑' },
-  touch: { Z: 'Strike', X: 'Lift', C: 'Pull', Q: 'Power' },
-}
-export function moveKeys(seq, device = 'keyboard', hero = 0, layout = classic) {
-  const { strike, launch } = layout
-  const labels =
-    device === 'keyboard'
-      ? { Z: strike, X: launch, C: 'Shift + ' + strike, Q: 'Shift + ' + launch }
-      : keyNames[device]
-  return [...seq].map((k) =>
-    device === 'touch' && hero === 3 && k === 'C' ? 'Bomb' : labels[k],
-  )
-}
+import { buttons as K } from './fighters.js'
+import { mnb } from './layout.js'
 
-// Bind a chord when the action key goes down. Releasing Shift first must
-// never transform a tether into a punch or add a jump to the end of a dodge.
-export function keyboard(layout = classic) {
-  const plain = { ...base }
-  for (const letter of Object.values(layout)) delete plain['Key' + letter]
-  const strike = 'Key' + layout.strike,
-    launch = 'Key' + layout.launch,
-    use = 'Key' + layout.use
-  Object.assign(plain, {
-    [strike]: buttons.Z,
-    [launch]: buttons.X,
-    [use]: buttons.Use,
-  })
-  const shifted = { [strike]: buttons.C, [launch]: buttons.Q, [use]: buttons.F }
-  const held = new Map()
-  let used = false
-  const shift = () => held.has('ShiftLeft') || held.has('ShiftRight')
+export function moveKeys(code, device = 'keyboard', hero = 0, layout = mnb) {
+  const keys =
+    device === 'pad'
+      ? { M: 'X', N: 'Y', B: 'B', J: 'LB', d: '↓' }
+      : device === 'touch'
+        ? { M: 'Strike', N: 'Tech', B: 'Dodge', J: 'Jump', d: '↓' }
+        : {
+            M: layout.strike,
+            N: layout.launch,
+            B: layout.dodge,
+            J: 'Shift',
+            d: 'S',
+          }
+  const labels = []
+  if (code.startsWith('c')) labels.push(keys.B)
+  if (code.startsWith('g')) labels.push(keys.d + ' + ' + keys.N)
+  for (const c of code.startsWith('g') ? code.slice(2) : code) {
+    if (c === 'd') break
+    if (keys[c]) labels.push(keys[c])
+  }
+  if (code.includes('d')) labels.push(keys.d + ' + ' + keys.N)
+  return labels
+}
+export function keyboard(layout = mnb) {
+  const table = {
+    KeyW: K.W,
+    KeyA: K.A,
+    KeyS: K.S,
+    KeyD: K.D,
+    Space: K.Space,
+    ShiftLeft: K.Shift,
+    ShiftRight: K.Shift,
+  }
+  for (const [action, bit] of Object.entries({
+    strike: K.M,
+    launch: K.N,
+    dodge: K.B,
+    use: K.Use,
+    climb: K.Climb,
+    dive: K.Ctrl,
+    sprint: K.Sprint,
+    power: K.R,
+  }))
+    table['Key' + layout[action]] = bit
+  const down = new Set()
+  const mask = () => {
+    let m = 0
+    for (const code of down) m |= table[code]
+    return m
+  }
   return {
-    accepts: (code) => modifier(code) || !!plain[code],
-    reset: () => {
-      held.clear()
-      used = false
-    },
+    accepts: (code) => !!table[code],
+    reset: () => down.clear(),
+    mask,
     down(code) {
-      if (held.has(code)) return 0
-      if (modifier(code)) {
-        if (!shift()) used = held.has('KeyS')
-        held.set(code, 0)
-        return 0
-      }
-      const chord = shift() && shifted[code]
-      if (chord || (shift() && plain[code] === buttons.S)) used = true
-      const bit = chord || plain[code]
-      held.set(code, bit)
-      return bit
+      const bit = table[code]
+      if (!bit || down.has(code)) return 0
+      const pressed = bit & ~mask()
+      down.add(code)
+      return pressed
     },
-    up(code, climbing = false) {
-      if (!held.delete(code)) return 0
-      return modifier(code) && !shift() && !used && !climbing
-        ? buttons.Shift
-        : 0
-    },
-    mask(climbing) {
-      if (climbing) used = true
-      let mask = 0
-      for (const bit of held.values()) mask |= bit
-      if (shift() && !(mask & (buttons.C | buttons.Q | buttons.F))) {
-        if (mask & buttons.S) return (mask & ~buttons.S) | buttons.Ctrl
-        if (mask & buttons.W) mask |= buttons.Climb
-      }
-      return mask
+    up(code) {
+      if (!down.delete(code)) return 0
+      return table[code] & ~mask()
     },
   }
 }
-
-// Only explicit look input can turn the player's camera. Keep a small
-// impulse for very short taps that begin and end between animation frames.
-export function cameraKeys() {
-  const held = new Set()
-  const pending = new Set()
-  let time = 0
+// Hold an ordered stream of transitions. Each tap carries its own view and
+// direction, including two press/release cycles between rendered frames.
+export function commandStream() {
+  const queue = []
+  let cancel = false
   return {
+    reset() {
+      queue.length = 0
+      cancel = true
+    },
+    change(tap, release, mask, yaw, pitch) {
+      if (!((tap | release) & ~15)) return
+      const previous = queue.at(-1)
+      if (
+        !tap &&
+        previous &&
+        previous.tap & release &&
+        !(previous.release & release)
+      ) {
+        previous.release |= release
+        previous.mask &= ~release
+        return
+      }
+      if (queue.length < 12) queue.push({ tap, release, mask, yaw, pitch })
+    },
+    sample(mask, yaw, pitch) {
+      if (cancel) {
+        cancel = false
+        return { cancel: true, tap: 0, release: 0, mask: 0, yaw, pitch }
+      }
+      return queue.shift() || { mask, tap: 0, release: 0, yaw, pitch }
+    },
+  }
+}
+export function cameraKeys() {
+  const axes = {
+    ArrowLeft: [-1, 0],
+    ArrowRight: [1, 0],
+    ArrowUp: [0, -1],
+    ArrowDown: [0, 1],
+  }
+  const held = new Set(),
+    short = new Set()
+  let t = 0
+  return {
+    reset() {
+      held.clear()
+      short.clear()
+      t = 0
+    },
     down(code) {
-      if (!['ArrowUp', 'ArrowDown', 'ArrowRight', 'ArrowLeft'].includes(code))
-        return false
-      if (!held.has(code)) pending.add(code)
+      if (!axes[code]) return false
       held.add(code)
+      short.add(code)
       return true
     },
     up(code) {
       held.delete(code)
     },
-    reset() {
-      held.clear()
-      pending.clear()
-      time = 0
-    },
     step(dt) {
-      if (!held.size && !pending.size) {
-        time = 0
+      if (!held.size && !short.size) {
+        t = 0
         return null
       }
-      const axis = (code) =>
-        held.has(code) ? dt : pending.has(code) ? 1 / 60 : 0
-      const speed = 1.35 + 1.35 * Math.min(1, time / 0.24)
-      const yaw = (axis('ArrowRight') - axis('ArrowLeft')) * speed
-      const pitch = (axis('ArrowDown') - axis('ArrowUp')) * speed * 0.63
-      pending.clear()
-      time += dt
+      const rate = 1.25 + 1.85 * Math.min(1, t / 0.32)
+      let yaw = 0,
+        pitch = 0
+      for (const code in axes) {
+        const time = held.has(code) ? dt : short.has(code) ? 1 / 60 : 0
+        yaw += axes[code][0] * time * rate
+        pitch += axes[code][1] * time * rate * 0.61
+      }
+      t += dt
+      short.clear()
       return { yaw, pitch }
     },
   }
 }
-
-// The host holds the last mask between packets. Match the snapshot cadence
-// for continuous steering, but send every changed button on its own tick.
 export function inputCadence() {
-  let previous = -1
-  let ticks = 0
-  return ({ mask, tap }) => {
-    ticks++
-    if (!tap && mask === previous && ticks < 3) return false
-    previous = mask
-    ticks = 0
+  let mask = -1,
+    age = 0
+  return (frame) => {
+    if (
+      !frame.cancel &&
+      !frame.tap &&
+      !frame.release &&
+      mask === frame.mask &&
+      ++age < 3
+    )
+      return false
+    age = 0
+    mask = frame.mask
     return true
   }
 }

@@ -1,54 +1,213 @@
 import { test } from 'node:test'
 import assert from 'node:assert/strict'
-import { technique, limbs } from '../src/choreography.js'
-import { chains, heroes, buttons } from '../src/fighters.js'
-import { Arena } from '../src/sim.js'
+import { Group, PerspectiveCamera, Vector3 } from 'three'
+import { sampleAttack } from '../src/choreography.js'
+import { actionDuration, contactTime, heroes, routes } from '../src/fighters.js'
+import { skeletonFor, limbPairs } from '../src/anatomy.js'
+import { traversal } from '../src/traversal.js'
+import { followCamera } from '../src/follow-camera.js'
 
-test('extended moves have reachable prefixes and distinct finite poses for every fighter', () => {
-  for (const [k] of heroes.entries()) {
+const point = (b) => b.getWorldPosition(new Vector3())
+const ready = {
+  hp: 200,
+  grip: -1,
+  grippedBy: -1,
+  ground: true,
+  yaw: Math.PI,
+  k: 0,
+}
+function harness(k) {
+  const root = new Group(),
+    body = new Group()
+  root.add(body)
+  root.scale.setScalar(0.52)
+  if (k === 1) body.scale.set(0.97, 0.973, 0.98)
+  if (k === 2) body.scale.set(1.24, 1.08, 1.17)
+  const bones = skeletonFor(body, k === 1 ? 1 : k === 2 ? 2 : 0)
+  const animate = traversal(
+    k,
+    body,
+    bones,
+    limbPairs(bones),
+    bones.pelvis.position.y,
+  )
+  return { body, root, bones, animate }
+}
+
+test('all four move lists have distinct, finite contact poses with peak extension on impact', () => {
+  for (const k of heroes.keys()) {
+    const { animate, bones } = harness(k)
     const poses = new Set()
-    for (const [seq] of chains) {
-      if (seq.length > 1)
-        assert.ok(chains.some(([prefix]) => prefix === seq.slice(0, -1)))
-      if (seq.length < 5) continue
-      for (const phase of [0, 0.15, 0.45, 0.68, 1]) {
-        const frame = technique(seq, k, phase, true)
-        const angles = [
-          ...Object.values(frame).slice(1),
-          ...Object.values(limbs(frame, 1, true, k)),
-          ...Object.values(limbs(frame, -1, true, k)),
-        ]
-        assert.ok(angles.every(Number.isFinite))
-        if (phase === 0.45) poses.add(JSON.stringify(angles))
+    for (const { action, code } of routes(k)) {
+      const duration = actionDuration(action, code, k),
+        contact = contactTime(action, code, k)
+      const p = {
+        ...ready,
+        k,
+        action,
+        combo: code,
+        ground: !['t', 'a', 'w'].includes(code[0]) && !code.includes('J'),
+      }
+      for (const elapsed of [
+        0,
+        contact * 0.52,
+        contact,
+        contact + 0.04,
+        duration - 0.001,
+      ]) {
+        p.anim = duration - elapsed
+        const clip = sampleAttack(p)
+        assert.ok(clip)
+        assert.ok(Number.isFinite(clip.reach))
+        animate(p, elapsed)
+        const pose = Object.values(bones).flatMap((b) => b.quaternion.toArray())
+        assert.ok(pose.every(Number.isFinite))
+        if (elapsed === contact) {
+          assert.ok(Math.abs(clip.reach - 1) < 1e-8)
+          poses.add(pose.map((n) => n.toFixed(3)).join())
+        }
       }
     }
-    assert.equal(poses.size, chains.filter(([s]) => s.length >= 5).length)
+    assert.equal(poses.size, routes(k).length)
   }
 })
 
-test('one complete six-input combo is survivable, even against the strongest fighter', () => {
-  for (const [k] of heroes.entries()) {
-    for (const [seq] of chains.filter(([s]) => s.length === 6)) {
-      const g = new Arena(
-        [
-          { name: 'A', k },
-          { name: 'B', k: 1 },
-        ],
-        'royale',
-        421,
-        false,
-      )
-      g.actors.length = 2
-      const [a, b] = g.actors
-      Object.assign(a, { x: 30, y: 242, z: 35, ground: false })
-      Object.assign(b, { x: 30, y: 242, z: 30, ground: false })
-      for (const key of seq) {
-        const before = b.hp
-        g.step([{ mask: 0, tap: buttons[key], yaw: 0 }])
-        assert.ok(b.hp < before && b.hp > 0)
-        for (let tick = 1; tick < 8; tick++) g.step()
-      }
-      assert.equal(a.combo, seq)
+test('planted feet stay on the floor during grounded punches, even for different rig proportions', () => {
+  for (const k of heroes.keys()) {
+    const { animate, bones } = harness(k)
+    const p = { ...ready, k, action: 1, combo: 'M' }
+    const duration = actionDuration(1, 'M', k)
+    animate({ ...p, anim: duration }, 0)
+    const feet = [bones.foot_l, bones.foot_r]
+    const start = feet.map(point)
+    for (let t = 1 / 60; t < duration; t += 1 / 60) {
+      animate({ ...p, anim: duration - t }, t)
+      feet.forEach((b, i) => assert.ok(point(b).distanceTo(start[i]) < 0.05))
     }
   }
+})
+
+test('both hands reach the held ledge and both arms aim down their own lines', () => {
+  for (const k of heroes.keys()) {
+    const { animate, bones } = harness(k)
+    const ledge = { x: 0, y: 1.09, z: 0.26 }
+    animate({ ...ready, k, ledge, ground: false }, 0)
+    for (const b of [bones.hand_l, bones.hand_r]) {
+      const pt = point(b)
+      assert.ok(Math.abs(pt.y - ledge.y) < 0.1, 'height ' + k + ' ' + pt.y)
+      assert.ok(Math.abs(pt.z - ledge.z) < 0.1, 'depth ' + k + ' ' + pt.z)
+    }
+    const rope = { x: 14, y: 25, z: 19 },
+      secondary = { x: -10, y: 27, z: -9 }
+    animate({ ...ready, k, ground: false, rope, secondary, braking: true }, 1)
+    for (const [socket, anchor] of [
+      ['l', rope],
+      ['r', secondary],
+    ]) {
+      const arm = point(bones['upperarm_' + socket])
+      const hand = point(bones['hand_' + socket])
+      assert.ok(
+        hand
+          .sub(arm)
+          .normalize()
+          .dot(new Vector3().copy(anchor).sub(arm).normalize()) > 0.998,
+      )
+    }
+  }
+})
+
+test('board boots stay in deck space through a bank and a flare', () => {
+  const { body, animate, bones } = harness(3)
+  const deck = (foot) => body.worldToLocal(point(foot))
+  const p = { ...ready, k: 3, gliding: true, ground: false }
+  animate(p, 0)
+  const feet = [bones.foot_l, bones.foot_r]
+  const start = feet.map(deck)
+  for (const direction of [-1, 1, 0]) {
+    animate({ ...p, bank: direction, braking: true }, 0.03)
+    feet.forEach((b, i) => assert.ok(deck(b).distanceTo(start[i]) < 0.015))
+  }
+  animate({ ...p, gliding: false, bank: 1 }, 0.1)
+  assert.equal(body.rotation.z, 0)
+})
+
+test('camera preserves manual aim and removes speed effects with reduced motion', () => {
+  const camera = new PerspectiveCamera(60, 1.5)
+  let wall = false
+  const frame = followCamera(camera, (_x, z) => (wall && z >= 1 ? 20 : 0), -1.1)
+  const point = new Vector3()
+  const still = { id: 0, vx: 0, vy: 0, vz: 0 }
+  const run = { ...still, vx: 12, vz: 12 }
+  frame(still, point, 0.38, 0.15, 1 / 60, true, true)
+  const initial = camera.position.clone(),
+    fov = camera.fov
+  frame(run, point, 0.38, 0.15, 1 / 60, true, false)
+  assert.ok(camera.position.distanceTo(initial) < 0.0001)
+  assert.equal(camera.fov, fov)
+  const heading = camera.getWorldDirection(new Vector3())
+  wall = true
+  frame(run, point, 0.38, 0.15, 1 / 60, false, false)
+  assert.ok(camera.position.z < 1)
+  assert.ok(heading.dot(camera.getWorldDirection(new Vector3())) > 0.9999)
+  wall = false
+  frame(run, point, 0.38, 0.15, 1 / 60, false, false)
+  assert.ok(camera.position.z > 1 && camera.position.z < initial.z)
+})
+
+test('grips meet the other fighter at the shoulder across all sixteen matchups', () => {
+  for (const k of heroes.keys())
+    for (const enemy of heroes.keys()) {
+      const holder = harness(k),
+        victim = harness(enemy)
+      victim.root.position.z = 0.57
+      victim.root.rotation.y = Math.PI
+      holder.animate({ ...ready, k, grip: 1 }, 0, victim.root.position)
+      victim.animate({ ...ready, k: enemy, grippedBy: 0 }, 0)
+      for (const [wrist, chest] of [
+        ['hand_l', 'upperarm_r'],
+        ['hand_r', 'upperarm_l'],
+      ]) {
+        const a = point(holder.bones[wrist]),
+          b = point(victim.bones[chest])
+        const gap = a.distanceTo(b)
+        assert.ok(
+          gap <= 0.1,
+          'holder ' + k + ' victim ' + enemy + ' ' + wrist + ' gap ' + gap,
+        )
+      }
+    }
+})
+
+test('submerging keeps the camera underwater and clear of the swimmer', () => {
+  const camera = new PerspectiveCamera(60, 1.5)
+  const frame = followCamera(camera, () => 0, -1.1)
+  const submerged = new Vector3(0, -3.7, 0)
+  const shown = frame(
+    { id: 1, vx: 0, vy: 0, vz: 0, swimming: true },
+    submerged,
+    0,
+    0.92,
+    1 / 60,
+    false,
+    true,
+  )
+  assert.equal(shown, true)
+  assert.ok(camera.position.y < -1.1)
+  assert.ok(camera.position.distanceTo(submerged) > 0.6)
+})
+
+test('vault releases the two handholds in sequence, then settles into a ground stance', () => {
+  const { root, bones, animate } = harness(0)
+  const edge = { x: 0, y: 1.09, z: 0.26 }
+  animate({ ...ready, ground: false, ledge: edge }, 0)
+  root.position.set(0, 0.24, 0)
+  animate(ready, 0.06, null, { edge, phase: 0.27 })
+  for (const b of [bones.hand_l, bones.hand_r]) {
+    const p = point(b)
+    assert.ok(Math.abs(p.y - edge.y) < 0.1)
+    assert.ok(Math.abs(p.z - edge.z) < 0.1)
+  }
+  root.position.set(0, edge.y, 0.73)
+  animate(ready, 0.22)
+  assert.ok(point(bones.foot_l).y < edge.y + 0.1)
 })

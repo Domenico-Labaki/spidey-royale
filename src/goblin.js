@@ -1049,22 +1049,18 @@ export function equipGoblin(bones, root, detail) {
   mount.add(deck, exhaust)
   root.add(mount)
   return (p, t, menu) => {
-    pumpkin.visible = !p.swimming && !p.climbing
-    mount.visible =
-      menu || (!p.swimming && !p.climbing && (p.gliding || !p.ground))
+    pumpkin.visible = menu || (!!p.gliding && !p.action) || p.action === 6
+    mount.visible = menu || !!(p.gliding && !p.swimming && !p.climbing)
     if (mount.visible) {
-      // Keep the deck under the feet as the pelvis breathes and banks.
-      const rise = bones.pelvis.position.y - 0.939
-      mount.position.set(
-        menu ? -0.071 : 0,
-        (menu ? -0.012 : 0.002) + rise,
-        menu ? 0.211 : 0.245,
-      )
-      mount.rotation.set(
-        menu ? 0.092 : 0.04 - 0.022 * sin(t * 3),
-        menu ? -0.34 : 0,
-        0.012 * sin(t * 3.2) + (menu ? 0 : bones.pelvis.rotation.z),
-      )
+      // During play the animated body and both feet bank in deck space.
+      // The mount must stay fixed in that space while the rider crouches.
+      if (menu) {
+        mount.position.set(-0.071, bones.pelvis.position.y - 0.951, 0.211)
+        mount.rotation.set(0.092, -0.34, 0.012 * sin(t * 3.2))
+      } else {
+        mount.position.set(0, 0.012, 0.04)
+        mount.rotation.set(0, 0, 0)
+      }
       exhaust.scale.z =
         0.001 *
         (0.85 +

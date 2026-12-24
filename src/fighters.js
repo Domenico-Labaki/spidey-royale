@@ -1,314 +1,212 @@
-export const heroes = [
-  {
-    name: 'Spider-Man',
-    role: 'Momentum striker',
-    color: '#ff4931',
-    glow: '#80fffc',
-    skill: 'Overdrive',
-    desc: 'Chain lunges through nearby rivals and recharge on contact.',
-    speed: 1.1,
-    power: 1,
-    hp: 186,
-    names: [
-      'Live wire',
-      'Switchback',
-      'Volt kick',
-      'Rail splitter',
-      'Rising current',
-      'Updraft',
-      'Arc flash',
-      'Signal flare',
-      'Red shift',
-      'Flash step',
-      'Corkscrew',
-      'High voltage',
-      'Power line',
-      'Blackout',
-      'Terminal velocity',
-      'Sonic boom',
-      'Switch line',
-      'High tension',
-      'Power surge',
-      'Arc reactor',
-      'Reverse current',
-      'Freefall',
-      'Circuit breaker',
-      'Flywheel',
-      'Axe drop',
-      'Skyhook',
-      'Hard turn',
-      'Double impact',
-      'Backdraft',
-      'Cross tension',
-      'Cyclone crash',
-      'Return current',
-      'Overhead rail',
-      'Quick draw',
-      'Wire cutters',
-    ],
-  },
-  {
-    name: 'Black Cat',
-    role: 'Phase duelist',
-    color: '#d3a3ff',
-    glow: '#f598ff',
-    skill: 'Afterimage',
-    desc: 'Phase past your target, evade damage and strike from behind.',
-    speed: 1.26,
-    power: 0.92,
-    hp: 168,
-    names: [
-      'Foil',
-      'Split veil',
-      'Lunar arc',
-      'Feint',
-      'Skylark',
-      'Mistwalk',
-      'Encore',
-      'Half moon',
-      'Nightfall',
-      'Ghost step',
-      'Pirouette',
-      'Eclipse',
-      'Thread cut',
-      'Midnight',
-      'Starfall',
-      'Vanishing act',
-      'Shadowstep',
-      'Slipstream',
-      'Night bloom',
-      'Mirage',
-      'Backstab',
-      'Silent landing',
-      'Sleight of hand',
-      'Cat’s cradle',
-      'Quiet fall',
-      'Velvet trap',
-      'Blind corner',
-      'Nine lives',
-      'Blindside',
-      'Crossed claws',
-      'Diamond dive',
-      'Second swipe',
-      'Midnight arc',
-      'Quick scratch',
-      'Silver shears',
-    ],
-  },
-  {
-    name: 'Venom',
-    role: 'Abyss bruiser',
-    color: '#26e2bd',
-    glow: '#43ffd5',
-    skill: 'Maelstrom',
-    desc: 'Drag enemies into a shockwave and recover health per hit.',
-    speed: 0.9,
-    power: 1.18,
-    hp: 225,
-    names: [
-      'Clinch',
-      'Rip current',
-      'Breaker',
-      'Hull breach',
-      'Riptide',
-      'Undertow',
-      'Whitewater',
-      'Surge',
-      'Keelhaul',
-      'Reef rush',
-      'Hurricane',
-      'Depth charge',
-      'Dredge',
-      'Crush',
-      'Deep six',
-      'Tsunami',
-      'Black tide',
-      'Thermocline',
-      'Rogue wave',
-      'Breaker jaw',
-      'Vortex',
-      'Undercurrent',
-      'Snare',
-      'Serrated heel',
-      'Fang splitter',
-      'Undertow snare',
-      'Crushing elbow',
-      'Ruin',
-      'Recoil',
-      'Constriction',
-      'Deep spiral',
-      'Revenge',
-      'Bone wheel',
-      'Sting',
-      'Crushing jaws',
-    ],
-  },
-  {
-    name: 'Green Goblin',
-    role: 'Glider ace',
-    color: '#73ed80',
-    glow: '#ffb130',
-    skill: 'Pumpkin storm',
-    desc: 'Bomb a cluster of enemies from up to 42 m away. Hold swing to pilot the glider.',
-    speed: 1.04,
-    power: 0.97,
-    hp: 180,
-    names: [
-      'Razor edge',
-      'Claw pass',
-      'Wing tip',
-      'Barrel roll',
-      'Thermal',
-      'Air burst',
-      'Jet stream',
-      'High roller',
-      'Dive bomb',
-      'Flash fire',
-      'Cyclone',
-      'Booster',
-      'Pumpkin bomb',
-      'Firestarter',
-      'Meteor',
-      'Afterburner',
-      'Cluster strike',
-      'Rocket climb',
-      'Flare kick',
-      'Shock ignition',
-      'Tailspin',
-      'Impact crater',
-      'Blast trap',
-      'Rotor kick',
-      'Green comet',
-      'Cloudburst',
-      'Hard bank',
-      'Crash landing',
-      'Wake strike',
-      'Twin charges',
-      'Spiral dive',
-      'Reverse thrust',
-      'Propeller',
-      'Ignition jab',
-      'Twin blades',
-    ],
-  },
-]
-// Pattern, damage, vertical impulse, horizontal impulse, reach, attack type, explanation.
-export const chains = [
-  ['Z', 9, 2, 2, 12, 1, 'Close the gap and jab'],
-  ['ZZ', 11, 3, 2, 13, 2, 'Cross into a second hit'],
-  ['ZZZ', 17, 5, 23, 14, 3, 'Kick the target away'],
-  ['ZX', 15, 7, 6, 15, 2, 'Break their guard'],
-  ['X', 13, 21, 1, 13, 4, 'Launch and follow upward'],
-  ['XZ', 12, 12, 2, 17, 1, 'Continue your aerial chase'],
-  ['XZZ', 13, 8, 2, 18, 2, 'Suspend your rival'],
-  ['XZX', 19, 17, 12, 18, 3, 'Lift with a spinning kick'],
-  ['XZZX', 28, -35, 9, 22, 5, 'Drive the target to the ground'],
-  ['CZ', 16, 6, 10, 25, 1, 'Lunge out of a tether'],
-  ['CZX', 18, 11, 17, 21, 3, 'Spin off the tether'],
-  ['ZZX', 18, 23, 3, 16, 4, 'Launch after two strikes'],
-  ['C', 8, 5, -12, 36, 6, 'Pull an enemy close'],
-  ['CX', 19, 16, 3, 22, 4, 'Tether into an uppercut'],
-  ['ZXX', 24, -29, 14, 19, 5, 'Finish with a diving blow'],
-  ['ZZXZ', 25, 8, 31, 24, 3, 'Send a rival flying'],
-  ['ZC', 11, 6, -13, 29, 6, 'Reel a rival back after a jab'],
-  ['ZCX', 18, 24, 3, 24, 4, 'Launch from a recall'],
-  ['ZCXZ', 23, 9, 24, 23, 3, 'Finish the recall with an air kick'],
-  ['CZZ', 22, 8, 22, 23, 2, 'Drive through with a cross'],
-  ['XC', 13, 10, -10, 30, 6, 'Recall an airborne target'],
-  ['XCX', 26, -36, 10, 24, 5, 'Reverse the recall into a slam'],
-  ['ZZXC', 10, 10, -8, 32, 6, 'Catch the rising target with a line'],
-  ['ZZXCZ', 15, 12, 4, 23, 3, 'Spin into a rising heel strike'],
-  ['ZZXCZX', 29, -39, 12, 25, 5, 'Drop an axe kick from above'],
-  ['XZZC', 11, 7, -9, 34, 6, 'Reel a suspended rival overhead'],
-  ['XZZCZ', 17, 8, 4, 23, 2, 'Pivot into a turning elbow'],
-  ['XZZCZX', 30, -41, 15, 26, 5, 'Slam down with both boots'],
-  ['CZXZ', 14, 10, 5, 23, 1, 'Follow the spin with a backfist'],
-  ['CZXZC', 12, 9, -11, 34, 6, 'Snare with both hands'],
-  ['CZXZCX', 28, -38, 14, 25, 5, 'Twist into a diving slam'],
-  ['ZCXZZ', 15, 11, 6, 24, 2, 'Catch the knockback with a reverse punch'],
-  ['ZCXZZX', 27, 16, 28, 24, 3, 'Send them flying with a roundhouse'],
-  ['XCZ', 13, 9, 4, 24, 1, 'Step through the recall with a jab'],
-  ['XCZZ', 23, 9, 26, 24, 3, 'Scissor kick out of the recall'],
-]
-export function move(chain, key) {
-  const s = chain + key
-  return chains.reduce(
-    (best, m) =>
-      s.endsWith(m[0]) && (!best || m[0].length > best[0].length) ? m : best,
-    null,
-  )
-}
-export const buttons = {
+// Device-independent input bits. A press and its release may arrive in one tick.
+export const buttons = Object.freeze({
   W: 1,
   S: 2,
   A: 4,
   D: 8,
   Space: 16,
   Shift: 32,
-  Z: 64,
-  X: 128,
-  C: 256,
-  E: 512,
-  Q: 1024,
-  F: 2048,
+  M: 64,
+  N: 128,
+  B: 256,
+  Sprint: 512,
   Ctrl: 4096,
   R: 8192,
   Climb: 16384,
   Use: 32768,
-}
-
-// Individual move variations share input timing and advertised base damage.
-const styles = [
+})
+export const heroes = [
   {
-    C: [6, -12, 38, 'Web-pull a rival into striking range'],
-    X: [23, 1, 15, 'Launch and follow with a web zip'],
-    ZZZ: [7, 32, 15, 'Swing kick with momentum'],
-    XZZX: [-42, 10, 23, 'Spike the target with both webs'],
+    name: 'Spider-Man',
+    role: 'Momentum striker',
+    color: '#ff4931',
+    glow: '#80fffc',
+    hp: 200,
+    desc: 'Use a long arc to build speed. Reel a rival in or convert your swing into a driving kick.',
   },
   {
-    C: [5, -16, 34, 'Catch a rival with the grapnel'],
-    ZX: [9, 5, 18, 'Phase through and swipe'],
-    CZ: [7, 7, 29, 'Vault behind your target'],
-    XZX: [15, 9, 20, 'Spin behind a rising rival'],
-    ZXX: [-30, 17, 23, 'Dive and evade retaliation'],
+    name: 'Black Cat',
+    role: 'Acrobat',
+    color: '#d3a3ff',
+    glow: '#f598ff',
+    hp: 200,
+    desc: 'Turn a short grapple into a flank. Vault around an opponent to attack from the side.',
   },
   {
-    C: [3, -15, 40, 'Reel in a rival with a tendril'],
-    X: [18, 4, 12, 'Launch with a crushing hook'],
-    ZZZ: [8, 27, 13, 'Sweep up to two nearby rivals'],
-    XZZX: [-40, 8, 21, 'Slam and siphon health'],
-    ZXX: [-32, 12, 20, 'Dive and siphon health'],
+    name: 'Venom',
+    role: 'Heavy grappler',
+    color: '#26e2bd',
+    glow: '#43ffd5',
+    hp: 200,
+    desc: 'Brace before a tendril pull. Sweep nearby rivals aside, then secure a close grip.',
   },
   {
-    ZC: [6, 15, 42, 'Plant a bomb after a jab'],
-    XC: [10, 14, 42, 'Detonate an airborne bomb'],
-    ZZXC: [9, 12, 42, 'Tag a launched target with a charge'],
-    XZZC: [7, 14, 42, 'Burst a bomb above a suspended rival'],
-    CZXZC: [9, 15, 42, 'Throw twin charges on the turn'],
-    ZCX: [23, 4, 39, 'Boost into a launcher'],
-    XCX: [-36, 9, 38, 'Dive through the blast'],
-    CZZ: [8, 22, 23, 'Cross after the pursuit'],
-    C: [6, 15, 42, 'Fire a pumpkin bomb'],
-    CX: [18, 7, 36, 'Boost into an uppercut'],
-    CZ: [8, 9, 35, 'Pursue the blast on your glider'],
-    CZX: [14, 19, 29, 'Slice with a glider wing'],
-    XZZX: [-35, 5, 30, 'Dive and blast nearby rivals'],
+    name: 'Green Goblin',
+    role: 'Glider ace',
+    color: '#73ed80',
+    glow: '#ffb130',
+    hp: 200,
+    desc: 'Bank into a pass. Fire from range or flare the board for a close sweep.',
   },
 ]
-export function moveDescription(k, seq) {
-  const row = chains.find((m) => m[0] === seq)
-  return styles[k]?.[seq]?.[3] ?? row?.[6] ?? ''
+export const comboWindow = 0.94
+// Each row is a playable branch. Prefixes select the entry state, J is deliberate
+// pursuit, and d indicates pitching the throw down with the back direction.
+const branches = [
+  [
+    'Ground',
+    [
+      ['M', 1, 6, 'Open with a quick strike'],
+      ['MM', 2, 7, 'Step into a cross'],
+      ['MMM', 3, 12, 'Drive the opponent back'],
+      ['MMN', 12, 11, 'Turn into a low sweep'],
+      ['N', 6, 6, 'Use your signature technique'],
+      ['NM', 13, 8, 'Close with an elbow'],
+      ['NMM', 3, 11, 'Finish with a rising heel'],
+      ['NMN', 5, 10, 'Break the rhythm with a heavy strike'],
+    ],
+  ],
+  [
+    'Launch and pursue',
+    [
+      ['MN', 4, 5, 'Launch the target and stay grounded'],
+      ['MNJM', 1, 6, 'Jump after the launch and strike'],
+      ['MNJN', 6, 7, 'Catch the rising target'],
+      ['MNJMM', 3, 8, 'Send your rival across the gap'],
+      ['MNJMN', 5, 8, 'Drive your rival downward'],
+      ['MNJNN', 15, 7, 'Dive after the catch'],
+    ],
+  ],
+  [
+    'Airborne',
+    [
+      ['aM', 3, 7, 'Lead with the outside foot'],
+      ['aN', 6, 8, 'Change spacing in the air'],
+      ['aMM', 2, 9, 'Stall a fall with a cross'],
+      ['aMN', 5, 11, 'Spike your opponent'],
+      ['aNM', 13, 10, 'Follow through with an elbow'],
+      ['aNN', 15, 12, 'Commit to the descent'],
+    ],
+  ],
+  [
+    'Swing or ride',
+    [
+      ['tM', 3, 8, 'Strike through your arc'],
+      ['tN', 6, 7, 'Use your technique on the pass'],
+      ['tMM', 12, 11, 'Sweep across the line'],
+      ['tNM', 15, 12, 'Drop into a diving kick'],
+    ],
+  ],
+  [
+    'Timed dodge',
+    [
+      ['cM', 10, 9, 'Sidestep a hit, then counter'],
+      ['cN', 6, 8, 'Punish a missed strike from range'],
+      ['cMM', 13, 10, 'Return with a close elbow'],
+      ['cNM', 4, 11, 'Lift your opponent after the reversal'],
+    ],
+  ],
+  [
+    'Close grab',
+    [
+      ['gN', 7, 3, 'Hold back and use Technique to grab'],
+      ['gNM', 14, 11, 'Strike and release'],
+      ['gNN', 9, 10, 'Aim and throw'],
+      ['gNdN', 9, 12, 'Hold back to throw downward'],
+    ],
+  ],
+  [
+    'Climb or hang',
+    [
+      ['wM', 11, 9, 'Spring off the wall'],
+      ['wN', 6, 8, 'Use a technique from cover'],
+      ['wMN', 5, 11, 'Strike down after the leap'],
+      ['wNM', 3, 11, 'Kick away from the edge'],
+    ],
+  ],
+]
+// Character-specific names, motion and impact profiles. IDs are stable on the wire.
+const names = [
+  'Quick stitch|Right hook|Pendulum heel|Low orbit|Reel in|Short circuit|Arc kick|Spindle|Pop fly|Sky jab|High line|Roof runner|Street level|Needle drop|Air brake|Crosswind|Hang time|Drop stitch|Slip knot|Plummet|Flyby|Sling pull|Orbit sweep|Comet kick|Rebound|Trip line|Cutback|Upswing|Wrist catch|Short hook|Sidewinder|Downspout|Wall spring|Corner line|Gutter drop|Rail kick',
+  'Velvet paw|Cross scratch|High heel|Ankle pick|Side vault|Open palm|Dancer|Curtain fall|Catapult|Feather tap|Silk turn|Split leap|Pounce|Heel dive|Half spin|Air vault|Pirouette|Claw drop|Blind spot|Swan dive|Moon step|Lateral vault|Fan kick|Rooftop dive|Riposte|Disappear|Back elbow|Reversal|Wrist lock|Palm check|Hip toss|Leg trip|Wall flip|Vault feint|Downbeat|Cat leap',
+  'Knuckle|Hammer fist|Bone kick|Crowd sweep|Tendril pull|Shoulder check|Heavy boot|Pile driver|Heave|Sky fist|Snatch|Rupture|Crater|Dead weight|Rake|Air drag|Backhand|Sinkhole|Heavy elbow|Meteor|Shoulder rush|Tendon line|Whirlwind|Breach|Retort|Drag back|Jawbreaker|Rising tide|Bear hug|Vice|Hurl|Ground pound|Wall rush|Ledge pull|Cave in|Break free',
+  'Jab|Armor check|Thruster kick|Wing cut|Pulse shot|Shield bash|Power heel|Ground burst|Ignition|Spark|Air burst|Jet wash|Backblast|Payload|Blade kick|Flak|Throttle|Bomb drop|Overtake|Nosedive|Strafe|Volley|Blade pass|Crash dive|Return fire|Flash bomb|Steel elbow|Eject|Gauntlet clamp|Shock grip|Catapult throw|Forced landing|Scramble|Corner shot|Drop charge|Jet kick',
+].map((s) => s.split('|'))
+const techniques = [
+  [6, 17, 'Pull toward you'],
+  [11, 6.6, 'Vault to the flank'],
+  [6, 12, 'Drag into close range'],
+  [6, 24, 'Fire a burst'],
+]
+const books = heroes.map((_, k) => {
+  let id = 0
+  return branches.flatMap(([category, entries]) =>
+    entries.map(([code, base, damage, description]) => {
+      const tech = base === 6
+      const [kind, range, tip] = techniques[k]
+      let action = tech ? kind : base
+      if (k === 2 && ['MMM', 'tM', 'aMM'].includes(code)) action = 12
+      if (k === 1 && ['NM', 'cM', 'wNM'].includes(code)) action = 11
+      if (k === 3 && ['tM', 'MMN', 'aM'].includes(code)) action = 12
+      const reach = tech
+        ? range
+        : base === 7
+          ? [2.7, 2.5, 3.7, 2.8][k]
+          : base === 9 || base === 14
+            ? 3.7
+            : base === 15 || base === 11 || code.startsWith('t')
+              ? 6
+              : base === 12 || base === 10
+                ? 4.3
+                : 3.45
+      return Object.freeze({
+        id: ++id,
+        code,
+        category,
+        name: names[k][id - 1],
+        action,
+        damage,
+        reach,
+        description: tech
+          ? tip + ' · ' + description.toLowerCase()
+          : description,
+      })
+    }),
+  )
+})
+const byCode = books.map((book) => new Map(book.map((m) => [m.code, m])))
+export const routes = (k) => books[k] || books[0]
+export const moveByCode = (k, code) => byCode[k]?.get(code)
+const nextRoutes = books.map(
+  (book) =>
+    new Map(
+      book.map(({ code }) => [
+        code,
+        book.filter(
+          (m) =>
+            m.code.startsWith(code) &&
+            /^[Jd]?[MN]$/.test(m.code.slice(code.length)),
+        ),
+      ]),
+    ),
+)
+export const followups = (k, code) => nextRoutes[k]?.get(code) || []
+// Timing comes from the same integer tick definitions as the poses.
+const startup = [0, 3, 4, 5, 5, 6, 5, 4, 0, 4, 3, 5, 6, 4, 3, 6]
+export function contactTime(action, code, k = 0) {
+  if (!action || action === 8) return 0
+  // Give the opponent a readable opening. Follow-ups and counters stay fast.
+  const opener = code === 'M' ? 7 : code === 'N' ? 8 : code === 'gN' ? 8 : 0
+  return (
+    ((opener || startup[action]) +
+      [0, -1, 1, 0][k] +
+      (k === 3 && action === 6 ? 1 : 0)) /
+    30
+  )
 }
-export function fighterMove(k, chain, key) {
-  const row = move(chain, key)
-  const spec = styles[k]?.[row[0]]
-  if (!spec) return row
-  return [row[0], row[1], spec[0], spec[1], spec[2], row[5], spec[3]]
-}
-
-export const comboWindow = 1.06
-export function actionDuration(action, combo) {
-  if (action === 7) return 0.62
-  if (action === 8) return 0.32
-  return combo?.length === 6 ? 0.5 : action === 5 ? 0.41 : 0.33
+export function actionDuration(action, code, k = 0) {
+  if (!action) return 0
+  if (action === 8) return 10 / 30
+  const end = followups(k, code).length === 0
+  return contactTime(action, code, k) + (end ? 8 : 5) / 30
 }

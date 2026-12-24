@@ -112,6 +112,10 @@ export function inside(b, x, z, m = 0) {
     )
   return false
 }
+// Midpoint lookup for continuous character sweeps. Bins overlap by one metre
+// so this covers the entire 1/30 s path plus the body's radius.
+const empty = []
+export const nearbyLots = (x, z) => bins.get(index(x, z)) || empty
 export function lot(x, z, m = 0) {
   let best
   for (const b of bins.get(index(x, z)) || [])
@@ -138,12 +142,7 @@ export function mountRegion(tile) {
         j++
       )
         insert(roofs, i + j * 1000, o)
-    if (o.h >= 7) {
-      for (let i = 0; i < o.p.length; i += Math.ceil(o.p.length / 8) * 2) {
-        const a = { x: o.p[i], y: o.h + 0.5, z: o.p[i + 1] }
-        insert(anchors, index(a.x, a.z, 48), a)
-      }
-    }
+    indexEdges(anchors, o)
   }
   for (const [key, row] of roofs)
     bins.set(key, (bins.get(key) || []).concat(row))
@@ -167,8 +166,22 @@ export function mountRegion(tile) {
     detach(hooks, anchors)
   }
 }
-function hook(a) {
-  insert(hooks, index(a.x, a.z, 48), a)
+// Store the ends of exposed façade segments at the actual roof elevation.
+// Resolve visibility against the complete city when casting, so adjoining
+// structures in an unloaded district cannot leave behind stale occlusion.
+function indexEdges(map, o) {
+  if (o.h < 4) return
+  const points = o.p
+  for (let i = 0, j = points.length - 2; i < points.length; j = i, i += 2) {
+    const x = points[i],
+      z = points[i + 1]
+    insert(map, index(x, z, 48), { x, z, y: o.h })
+    if ((points[j] - x) ** 2 + (points[j + 1] - z) ** 2 > 144) {
+      const u = (points[j] + x) / 2,
+        v = (points[j + 1] + z) / 2
+      insert(map, index(u, v, 48), { x: u, z: v, y: o.h })
+    }
+  }
 }
 const rand = dice(421)
 function add(x, z, h, p) {
@@ -199,11 +212,7 @@ function add(x, z, h, p) {
   for (let i = Math.floor((l - 1) / 12); i <= Math.floor((r + 1) / 12); i++)
     for (let j = Math.floor((t - 1) / 12); j <= Math.floor((b + 1) / 12); j++)
       insert(bins, i + j * 1000, o)
-  if (h >= 15) {
-    for (let i = 0; i < p.length; i += Math.ceil(p.length / 8) * 2)
-      hook({ x: p[i], y: h + 0.5, z: p[i + 1] })
-    if (h > 54) hook({ x, y: h + 9, z })
-  }
+  indexEdges(hooks, o)
   return o
 }
 for (const [x, z, h, ...p] of terrain.buildings)
@@ -227,7 +236,6 @@ add(
   49,
   [-271, 1844, -267, 1844, -267, 1848, -271, 1848],
 ).torch = true
-hook(torch)
 export const spawnLots = blocks.filter(
   (b) =>
     b.w > 8 && b.d > 8 && b.h < 100 && b.h >= 15 && floor(b.x, b.z) === b.h,
@@ -237,49 +245,137 @@ export const start = spawnLots
   .sort(
     (a, b) => Math.hypot(a.x + 50, a.z - 120) - Math.hypot(b.x + 50, b.z - 120),
   )[0]
-export function clear(a, b, offset = 1.6) {
-  const n = Math.ceil(Math.hypot(a.x - b.x, a.z - b.z) / 1.7)
-  for (let i = 1; i < n; i++) {
-    const t = i / n
-    if (
-      floor(a.x + (b.x - a.x) * t, a.z + (b.z - a.z) * t) >
-      a.y + offset + (b.y - a.y - offset) * t
-    )
-      return false
-  }
-  return true
-}
-export function chooseAnchor(p, yaw, steer = 0) {
-  const falling = !p.ground && p.vy < -0.5
-  const dx = Math.sin(yaw + steer * 0.35),
-    dz = -Math.cos(yaw + steer * 0.35)
-  let cost = 1e9,
-    best = null
-  for (let i = -2; i <= 2; i++)
-    for (let j = -2; j <= 2; j++) {
-      const list = hooks.get(index(p.x, p.z, 48) + i + j * 1000)
-      if (!list) continue
-      for (const a of list) {
-        const x = a.x - p.x,
-          z = a.z - p.z,
-          h = a.y - p.y,
-          f = x * dx + z * dz
-        // Keep the forward cone as the first choice. During a dive a
-        // visible side or overhead anchor is preferable to a missed catch.
-        if (h < (falling ? 1.5 : 6) || f < (falling ? -18 : 4) || f > 95)
+// Trace a finite 3D segment through extruded polygon footprints. Visit bins
+// in traversal order. A sampled height at discrete intervals could let a
+// line or projectile pass through a thin sign, corner or stepped parapet.
+export function clear(a, b, offset = 1.0) {
+  const dx = b.x - a.x,
+    dz = b.z - a.z,
+    y = a.y + offset,
+    dy = b.y - y
+  if (!Number.isFinite(dx + dy + dz)) return false
+  const low = Math.min(y, b.y) + 1e-5
+  // Local predictors receive anchor coordinates as float32. Treat the
+  // final millimetre as endpoint contact, even at distant map extents.
+  const endpoint = 1 - 0.001 / Math.max(1, Math.abs(dx), Math.abs(dz))
+  if (
+    floor(a.x, a.z) > Math.max(0, y + 1e-5) ||
+    (dy < 0 && floor(b.x, b.z) > Math.max(0, b.y + 1e-5))
+  )
+    return false
+  let ix = Math.floor(a.x / 12),
+    iz = Math.floor(a.z / 12)
+  const sx = Math.sign(dx),
+    sz = Math.sign(dz)
+  const tx = dx ? Math.abs(12 / dx) : Infinity,
+    tz = dz ? Math.abs(12 / dz) : Infinity
+  let u = dx ? ((ix + (sx > 0)) * 12 - a.x) / dx : Infinity
+  let v = dz ? ((iz + (sz > 0)) * 12 - a.z) / dz : Infinity
+  const minx = Math.min(a.x, b.x),
+    maxx = Math.max(a.x, b.x),
+    minz = Math.min(a.z, b.z),
+    maxz = Math.max(a.z, b.z)
+  for (;;) {
+    const list = bins.get(ix + 1000 * iz)
+    if (list)
+      for (const o of list) {
+        if (o.h <= low || o.r < minx || o.l > maxx || o.t > maxz || o.b < minz)
           continue
-        const side = Math.abs(dx * z - dz * x)
-        const score =
-          side * 1.3 +
-          Math.abs(f - 39) * 0.66 +
-          Math.abs(h - 34) * 0.5 +
-          (f < 4 || h < 6 ? 175 : 0)
-        if (score < cost && Math.hypot(x, h, z) < 135 && clear(p, a)) {
-          best = a
+        const q = o.p
+        for (let i = 0, j = q.length - 2; i < q.length; j = i, i += 2) {
+          const ex = q[i] - q[j],
+            ez = q[i + 1] - q[j + 1],
+            den = dx * ez - dz * ex
+          if (Math.abs(den) < 1e-10) continue
+          const ox = q[j] - a.x,
+            oz = q[j + 1] - a.z,
+            t = (ox * ez - oz * ex) / den
+          if (t <= 0 || t >= endpoint || y + t * dy >= o.h - 1e-5) continue
+          const f = (ox * dz - oz * dx) / den
+          if (f >= 0 && f <= 1) return false
+        }
+      }
+    if (Math.min(u, v) >= 1) return true
+    if (u < v) {
+      ix += sx
+      u += tx
+    } else {
+      iz += sz
+      v += tz
+    }
+  }
+}
+
+export const castReach = 168
+// Score the actual points that can be seen from the casting hand. Direction
+// and useful height win over proximity. Ties use coordinates, so streaming
+// order and movement speed cannot change the selected surface.
+export function chooseAnchor(p, yaw, steer = 0, pitch = 0) {
+  const aim = yaw + steer * 0.4,
+    dx = Math.sin(aim),
+    dz = -Math.cos(aim)
+  const sight = clamp(0.55 - pitch * 0.54, 0.25, 1.25)
+  const reach = p.k === 1 ? 30 : p.k === 2 ? 35 : 42
+  const height = p.k === 1 ? 21 : p.k === 2 ? 28 : 33
+  const center = index(p.x, p.z, 48)
+  let best = null,
+    cost = Infinity
+  for (let band = 0; band <= 1; band++) {
+    const span = band ? 4 : 2
+    for (let i = -span; i <= span; i++)
+      for (let j = -span; j <= span; j++) {
+        if (band && Math.abs(i) <= 2 && Math.abs(j) <= 2) continue
+        const row = hooks.get(center + i + 1000 * j)
+        if (!row) continue
+        for (const a of row) {
+          const x = a.x - p.x,
+            z = a.z - p.z,
+            h = a.y - p.y
+          if (h < 1.45) continue
+          const f = x * dx + z * dz,
+            side = Math.abs(x * dz - z * dx)
+          if (f < (p.ground ? 1 : -0.43 * side)) continue
+          const d2 = x * x + z * z
+          if (d2 < 81 || d2 > castReach * castReach) continue
+          const d = Math.sqrt(d2)
+          // A tall tower may present a reachable façade even with the roof
+          // beyond cast range. Pick a physical point on that vertical edge.
+          const rise =
+            h > height * 1.65
+              ? Math.min(h, height + (sight - 0.4) * d * 0.6)
+              : h
+          if (d2 + rise * rise > castReach * castReach) continue
+          const y = p.y + rise
+          if (
+            p.rope &&
+            Math.abs(a.x - p.rope.x) < 0.2 &&
+            Math.abs(a.z - p.rope.z) < 0.2
+          )
+            continue
+          const score =
+            side * 0.78 +
+            Math.abs(d - reach) * 0.62 +
+            Math.abs(rise - height) * 0.45 +
+            Math.abs(rise - sight * d) * 0.23 +
+            (f < 1 ? 42 : 0) +
+            (rise < 5 ? 22 : 0)
+          if (
+            score > cost ||
+            (score === cost &&
+              best &&
+              (a.x > best.x ||
+                (a.x === best.x &&
+                  (a.z > best.z || (a.z === best.z && y >= best.y)))))
+          )
+            continue
+          const target = { x: a.x, y, z: a.z }
+          if (!clear(p, target)) continue
+          best = target
           cost = score
         }
       }
-    }
+    if (cost < 32) break
+  }
   return best
 }
 export const bounds = { left: -2430, right: 5920, top: -4630, bottom: 7870 }

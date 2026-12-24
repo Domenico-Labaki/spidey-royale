@@ -1,7 +1,7 @@
 // Run against a production preview in an isolated, temporary browser profile.
 import { chromium } from 'playwright'
 import { preview } from 'vite'
-import { chains } from '../src/fighters.js'
+import { routes } from '../src/fighters.js'
 import assert from 'node:assert/strict'
 
 const server = await preview({
@@ -52,15 +52,20 @@ try {
   assert.match(await page.innerText('#keyNote'), /letter other/)
   await press('l')
   assert.equal(await page.innerText('[data-bind=use] kbd'), 'L')
-  assert.equal(await page.innerText('[data-bind=moves] kbd'), 'B')
+  assert.equal(await page.innerText('[data-bind=moves] kbd'), 'E')
   await page.click('[data-preset=mnb]')
   await press('Escape')
   await roam()
   for (const key of ['m', 'n', 'b']) await press(key)
   assert.equal(await page.locator('dialog').isVisible(), false)
   await press('l')
-  assert.equal(await page.locator('#content .row').count(), chains.length)
-  assert.match(await page.innerText('#content'), /Shift \+ M/i)
+  assert.equal(await page.locator('#content .row').count(), routes(0).length)
+  assert.match(await page.innerText('#content'), /Launch and pursue/i)
+  for (let k = 0; k < 4; k++) {
+    await page.click('[data-tab="' + k + '"]')
+    assert.equal(await page.locator('.moveRow').count(), 36)
+    assert.match(await page.innerText('#content'), /Timed dodge/i)
+  }
   await press('l')
   await travel()
   await context.setOffline(true)

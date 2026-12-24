@@ -9,29 +9,47 @@ A rooftop battle royale set in New York City. Set a callsign and pick a fighter.
 - **Quick Play** pairs people who chose the same bot setting. Online rooms require 2–10 people. Bot fill adds AI fighters until there are ten contenders.
 - **Private** creates a room with a five-character code and an invite link. The host controls bot fill and can launch with two people. A full room launches automatically.
 - **Solo** runs a practice match against bots on your device. Toggle Free roam for a peaceful flight and travel shortcuts on the map.
-- The last surviving fighter wins. Stay within the shrinking ring. Gold bandits remain in battle even when bot fill is off. Defeat each one yourself, then recruit within 15 m. There is no crew size limit. A knockout by a crew member does not earn another recruit.
+- The last surviving fighter wins. A simultaneous final knockout ends in a draw. Stay within the shrinking ring. Gold bandits remain in battle even when bot fill is off. Defeat each one yourself, then recruit within 15 m. There is no crew size limit. A knockout by a crew member does not earn another recruit.
 
-## Keyboard-first controls
+## Controls
 
-Open **Controls** from the title screen or the **Esc** menu. Choose **Classic** or **M N B**. To customize either layout, select an action and press a letter. Choosing an assigned key swaps the two actions. The browser remembers your layout. At the title screen, choose a fighter with the left and right arrows and a mode with up and down. Press Enter to play.
+**M N B** is the default keyboard layout. Open **Controls** on the title screen or in the **Esc** menu to switch to **Classic**, or select an action and press a letter to remap it. Choosing an assigned key swaps the two actions. The move list and prompts reflect your bindings. On the title screen use left and right to pick a fighter, up and down to choose a mode and Enter to start.
 
-| Action | Classic | M N B | Gamepad |
+| Action | M N B | Classic | Standard controller |
 | --- | --- | --- | --- |
-| Move and swim | WASD | WASD | Left stick |
-| Look around | Arrow keys or drag | Arrow keys or drag | Right stick |
-| Swing or glide | Hold Space | Hold Space | Hold RT |
-| Jump or air dash | Tap Shift | Tap Shift | A |
-| Climb | Shift + W at a wall | Shift + W at a wall | Hold A into the wall |
-| Dive | Shift + S | Shift + S | LT |
-| Strike or launch | J or K | M or N | X or Y |
-| Ranged move or signature | Shift + J or Shift + K | Shift + M or Shift + N | LB or D-pad up |
-| Interact, recruit or spend a power | E | B | RB to interact, D-pad down for power |
-| Dodge | Shift + E | Shift + B | B |
-| Map | M | G | View |
-| Next objective | T or E on map | T or B on map | D-pad right |
-| Move list or menu | B or Esc | L or Esc | Menu |
+| Move or swim | WASD | WASD | Left stick |
+| Look independently | Arrows or drag | Arrows or drag | Right stick |
+| Attach, transfer or brake | Space | Space | RT |
+| Jump, charge, launch or vault | Shift | Shift | LB |
+| Climb while steering into a wall | Hold F | Hold F | Hold A |
+| Dive | V | V | LT |
+| Boost | Q | Q | Click left stick |
+| Strike, technique, dodge | M, N, B | J, K, L | X, Y, B |
+| Interact or recruit | E | E | RB |
+| Use equipped power | R | R | D-pad down |
+| City map | G | M | View |
+| Next objective | T | T | D-pad right |
+| Move list | L | B | D-pad left |
+| Menu | Esc | Esc | Menu |
 
-Hold Space to swing from one anchor. Release and press Space again to grab another, even during a dive. Use the down arrow to look at the rooftops and WASD to adjust your approach. The turquoise ring predicts a rooftop landing if you release travel while keeping the same steering. Move into water to swim. Hold Space while swimming for more speed or tap Shift to leap out. Tap once for each strike. Holding the key will never extend a chain. Try **K J J K** in Classic or **N M M N** in M N B to launch, chase and slam. Every fighter has 35 unlocked sequences. Turn the slam into a six-press sequence with **K J J (Shift + J) J K** or **N M M (Shift + M) M N**. Release Shift after the ranged attack. The HUD shows your sequence, follow-ups and remaining time. The move list updates when you change keys.
+On touchscreens, move with the stick and drag the view to look. You can aim while charging by dragging from Jump. Tap the power slot to activate a pickup.
+
+### Pick a roof
+
+1. Start in **Solo** with **Free roam** on. Aim at a visible wall or roof edge. Tap **Space** to attach. You stay attached when you let go. Holding the first press never changes the anchor.
+2. Tap **Space** again to transfer to another surface. If the new point is blocked you keep your line. Hold the second press to brake. Release the brake to continue the arc.
+3. Aim with the arrows. Hold **Shift** to charge, then release to launch. The ring predicts touchdown if you maintain the current steering. Ease off as you approach the roof. Steer into an edge to catch it, jump to vault or steer away to drop. A wall collision alone will not start a climb.
+4. For a dive, use **V** while falling. Tap **Space** again to catch a visible surface, even if you are still holding Dive.
+
+Spider-Man favors longer arcs. Black Cat turns quickly on a short grapple. Venom has a heavier pull. Green Goblin uses Space to ride and bank his board. Hold **Q** to climb. Powered lift, braking and a charged dismount draw on a six-second reserve. Coasting still works after it runs out. Land or swim to refill.
+
+### Win a duel
+
+Press once per action. One slightly early follow-up can be buffered. **M → M → M** is a grounded sequence. Try **M → N** to launch a rival. Stay grounded or press **Shift** to follow, then **M → N** to strike and slam. In Classic the full input is **J → K → Shift → J → K**. Either full example deals 25 damage against a rival without powers. An unboosted 200 HP fighter can survive seven clean sequences.
+
+Dodge with **B** just before impact, then press **M** or **N** to counter. Use **S + N** up close to grab, then **M** to strike, aim and press **N** to throw, or use **S + N** again for a downward throw. A damaging impact breaks the victim’s line, glide or ledge hold. A fully absorbed hit preserves movement. Consecutive hits share one stun deadline.
+
+The HUD shows the current sequence, follow-ups and remaining time. All 36 entries for each fighter are available immediately, including openers, contextual branches, counters and finishes. In a battle, use Strike and Technique to cycle surviving fighters while spectating.
 
 Human opponents have a red PLAYER tag and a white ring on the map. Bots have a BOT tag and a hollow marker. Small dots show neutral bandits in gold, your crew in teal and enemy guards in orange.
 
@@ -45,7 +63,7 @@ The battle ring, starting positions and city activities are centered on Manhatta
 
 Pass two gates and beat the other route to the finish. Raid the stronghold by defeating its three guards and reaching the locker. Strike the flying courier and catch its falling parcel. Follow rooftop beacons to hidden caches. A signal cache appears after 35 seconds.
 
-Walk or fly close to collect one temporary power. Spend it before collecting another. Rush increases traversal speed, Guard absorbs damage, Echo sends a harmless double along your recent path, and Rage builds signature energy from hits on rival fighters.
+Move close to collect one temporary power. Spend it before collecting another. Rush increases traversal speed by 15%. Guard absorbs up to 18 damage. Echo sends a harmless double along your recent path. Rage adds three damage to each of the next three unblocked rival hits for up to six seconds.
 
 ## Run locally
 
@@ -53,12 +71,16 @@ Use Node.js 24 and run `npm ci`. Start the WebSocket server with `npm start`, th
 
 - `npm test` runs deterministic Node tests for traversal, combat, discovery, multiplayer and scoring.
 - `npm run test:browser` builds a production preview and verifies the M N B controls, remapping, move list and saved boroughs with a fresh Chrome profile. Install Chrome or set `CHROME_CHANNEL` to a locally installed Playwright Chromium channel.
+- `npm run test:motion` stress-tests 1,200 deterministic movement routes and checks anchor selection in streamed boroughs.
+- After a build, `npm run test:peers` checks two independent browser profiles against a local test host. `npm run test:devices` exercises emulated touch and gamepad input. Pass a directory after `--` to save screenshots.
+- `npm run test:seam` checks a cold and warm cross-district dive in two browsers. Stop any other server on port 8787 before the two-player tests.
+- `npm run test:replay` saves screenshots and the input recording for two roof approaches and four duels in `replay/`. The test hooks exist only in temporary builds.
 - `npm run build` writes the static GitHub Pages client to `dist/`.
-- `npm run bench -- 2 12 off` and `npm run bench -- 10 15 off` exercise the running local server with simulated clients. Each measurement reports server-to-client application traffic. Browser, transport, TLS and HTTP overhead vary.
+- `npm run bench -- 2 12 off` and `npm run bench -- 10 15 off` exercise the running local server with simulated clients. Each measurement reports server-to-client application traffic. Browser, transport, TLS and HTTP overhead vary. For the two-room soak run `npm run bench -- 10 1800 off soak`. Replace `1800 off soak` with `60 off dense` or `60 off spread` for the isolated crew and convergence tests.
 
 ## Hosting and data
 
-GitHub Actions checks and publishes the static client on main. Render runs the authoritative Node server with a 30 Hz simulation and 10 Hz snapshot stream. Button presses and releases go out on the next simulation step. Continuous steering updates at 10 Hz. Faraway and idle actors send fewer updates. The server defaults to two concurrent rooms, stores live matches in memory and exposes `/health`, `/play` and `/leaders`. Restarting the server ends active rooms. A sleeping instance can take time to accept the first connection.
+Client and server use protocol 5. A version mismatch prevents joining until the matching build is available. GitHub Actions checks and publishes the static client on main. Render runs the authoritative Node server with a 30 Hz simulation and 10 Hz snapshot stream. Button presses and releases go out on the next simulation step. Continuous steering updates at 10 Hz. Faraway and idle actors send fewer updates. The server defaults to two concurrent rooms, stores live matches in memory and exposes `/health`, `/play` and `/leaders`. Restarting the server ends active rooms. A sleeping instance can take time to accept the first connection.
 
 Set `DATABASE_URL` only on the server for optional Neon scoring. Match results use a single write and the leaderboard caches reads for two minutes. The leaderboard shows callsigns and match totals. Local games and forfeits do not post scores. The optional server variables `ORIGINS`, `MAX_ROOMS` and `PORT` control access and capacity. Use `VITE_ARENA` to point the client at a different HTTP service.
 

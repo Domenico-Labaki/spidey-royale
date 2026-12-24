@@ -102,7 +102,7 @@ test('mounting and removing a district restores roof and grapple indexes', () =>
   const p = { x: 4200, z: 4140, y: 0 }
   const unmount = mountRegion({ buildings: [b] })
   assert.equal(floor(b.x, b.z), 40)
-  assert.equal(chooseAnchor(p, 0)?.y, 40.5)
+  assert.equal(chooseAnchor(p, 0)?.y, 40)
   assert.equal(blocks.length, n)
   unmount()
   assert.equal(floor(b.x, b.z), 0)

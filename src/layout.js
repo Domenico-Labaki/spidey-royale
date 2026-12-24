@@ -1,48 +1,72 @@
-// WASD and arrows stay dedicated to movement and camera in all layouts.
-export const classic = {
-  strike: 'J',
-  launch: 'K',
-  use: 'E',
-  map: 'M',
-  moves: 'B',
-  track: 'T',
-}
 export const mnb = {
-  ...classic,
   strike: 'M',
   launch: 'N',
-  use: 'B',
+  dodge: 'B',
+  use: 'E',
+  climb: 'F',
+  dive: 'V',
+  sprint: 'Q',
+  power: 'R',
   map: 'G',
   moves: 'L',
+  track: 'T',
 }
-export const presets = { classic, mnb }
+export const classic = {
+  ...mnb,
+  strike: 'J',
+  launch: 'K',
+  dodge: 'L',
+  map: 'M',
+  moves: 'B',
+}
+export const presets = { mnb, classic }
 export const actions = {
   strike: 'Strike',
-  launch: 'Launch',
+  launch: 'Technique',
+  dodge: 'Dodge',
+  climb: 'Climb',
+  dive: 'Dive',
+  sprint: 'Boost',
   use: 'Interact',
+  power: 'Power',
   map: 'City map',
   moves: 'Move list',
   track: 'Next objective',
 }
-
-const assignable = (key) =>
-  typeof key === 'string' && /^[A-Z]$/.test(key) && !'WASD'.includes(key)
+const valid = (k) =>
+  typeof k === 'string' && /^[A-Z]$/.test(k) && !'WASD'.includes(k)
+export function rebind(current, action, key) {
+  if (!Object.hasOwn(actions, action) || !valid(key)) return null
+  const layout = { ...current }
+  const other = Object.keys(actions).find((a) => current[a] === key)
+  if (other) layout[other] = current[action]
+  layout[action] = key
+  return layout
+}
 export function savedLayout(json) {
   try {
     const data = JSON.parse(json)
-    const keys = Object.keys(actions).map((a) => data[a])
-    if (keys.every(assignable) && new Set(keys).size === keys.length)
-      return Object.fromEntries(Object.keys(actions).map((a) => [a, data[a]]))
+    const keys = Object.keys(actions).filter((a) => data[a] !== undefined)
+    const letters = keys.map((a) => data[a])
+    if (
+      keys.length < 6 ||
+      !letters.every(valid) ||
+      new Set(letters).size !== keys.length
+    )
+      return mnb
+    // Preserve old custom bindings, migrating the two built-in six-key layouts.
+    if (
+      !data.dodge &&
+      data.strike === 'M' &&
+      data.launch === 'N' &&
+      data.use === 'B' &&
+      data.map === 'G' &&
+      data.moves === 'L' &&
+      data.track === 'T'
+    )
+      return mnb
+    return keys.reduce((layout, a) => rebind(layout, a, data[a]), { ...mnb })
   } catch {
-    /* Empty or invalid saved settings use the default controls. */
+    return mnb
   }
-  return classic
-}
-export function rebind(layout, action, key) {
-  if (!Object.hasOwn(actions, action) || !assignable(key)) return null
-  const next = { ...layout }
-  const previous = Object.keys(actions).find((a) => layout[a] === key)
-  if (previous) next[previous] = layout[action]
-  next[action] = key
-  return next
 }

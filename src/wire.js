@@ -1,8 +1,77 @@
-import { dist, integrate } from './sim.js'
-import { chains } from './fighters.js'
-const moveNumber = new Map(chains.map(([seq], i) => [seq, i + 1]))
-// Version 4 acknowledges the last input consumed by a snapshot.
-export const protocol = 4
+import { integrate } from './motion.js'
+import { advanceCombat } from './combat.js'
+import { moveByCode, routes } from './fighters.js'
+
+// Protocol and move catalog change together. Browser and server share these
+// codecs. Inputs are intent only, never a claimed position, hit or damage.
+export const protocol = 5
+export const inputSize = 18
+export const newer = (a, b) => a !== b && ((a - b) & 65535) < 32768
+const angle = (v) => Math.atan2(Math.sin(v), Math.cos(v))
+const scaled = (v, scale) => Math.round((v || 0) * scale)
+const centiseconds = (n) => Math.min(255, Math.max(0, scaled(n, 100)))
+// Preserve exact tick-aligned recovery windows. Decimal rounding of a two-tick
+// lock to 0.07 seconds would block movement for three client steps.
+const ticks = (n) => Math.min(255, Math.max(0, scaled(n, 30)))
+
+export function controls({
+  mask,
+  tap,
+  release,
+  yaw,
+  pitch,
+  seq,
+  cancel,
+  tick,
+  parent,
+}) {
+  const out = new DataView(new ArrayBuffer(inputSize))
+  out.setUint16(0, seq, true)
+  out.setUint16(2, mask, true)
+  out.setUint16(4, tap, true)
+  out.setUint16(6, release, true)
+  out.setInt16(8, scaled(angle(yaw), 10000), true)
+  out.setInt16(10, scaled(Math.max(-1.57, Math.min(1.57, pitch)), 10000), true)
+  out.setUint16(12, tick, true)
+  out.setUint16(14, parent, true)
+  out.setUint8(
+    16,
+    (cancel ? 1 : 0) | (tick != null ? 2 : 0) | (parent != null ? 4 : 0),
+  )
+  out.setUint8(17, protocol)
+  return new Uint8Array(out.buffer)
+}
+
+function viewOf(buf) {
+  return ArrayBuffer.isView(buf)
+    ? new DataView(buf.buffer, buf.byteOffset, buf.byteLength)
+    : new DataView(buf)
+}
+
+export function readControls(buf) {
+  if (buf.byteLength !== inputSize) return null
+  const data = viewOf(buf)
+  const flags = data.getUint8(16)
+  if (data.getUint8(17) !== protocol || flags > 7) return null
+  const yaw = data.getInt16(8, true) / 10000
+  const pitch = data.getInt16(10, true) / 10000
+  if (Math.abs(yaw) > 3.1416 || Math.abs(pitch) > 1.57) return null
+  const mask = data.getUint16(2, true)
+  const tap = data.getUint16(4, true)
+  const release = data.getUint16(6, true)
+  if ((tap | mask | release) & 0x0c00) return null // two unassigned bits
+  return {
+    seq: data.getUint16(0, true),
+    mask,
+    tap,
+    release,
+    yaw,
+    pitch,
+    cancel: !!(flags & 1),
+    tick: flags & 2 ? data.getUint16(12, true) : undefined,
+    parent: flags & 4 ? data.getUint16(14, true) : undefined,
+  }
+}
 
 export function movementHistory() {
   const frames = []
@@ -14,219 +83,356 @@ export function movementHistory() {
     record(input) {
       seq = (seq + 1) & 65535
       const frame = { ...input, seq }
+      if (frame.cancel) frames.length = 0
       frames.push(frame)
-      // Bound replay work on a stalled connection.
-      if (frames.length > 18) frames.shift()
+      // Prefer a correction to re-simulating old inputs after a lost tab.
+      if (frames.length > 22) frames.shift()
       return frame
     },
     reconcile(player, ack) {
-      while (frames.length && ((ack - frames[0].seq) & 65535) < 32768)
+      while (frames.length && !newer(frames[0].seq, ack)) frames.shift()
+      if (!player.hp || player.onFerry) return
+      // Continuous steering is sampled at 10 Hz. If the host has already
+      // advanced two steps on the last mask, do not add these steps again.
+      // Never discard a real edge without its explicit acknowledgement.
+      while (
+        frames.length &&
+        ((frames[0].seq - ack) & 65535) <= player.heldTicks
+      ) {
+        const frame = frames[0]
+        if (
+          frame.cancel ||
+          frame.tap ||
+          frame.release ||
+          frame.mask !== player.held
+        )
+          break
         frames.shift()
-      if (player.hp && !player.onFerry)
-        for (const frame of frames) integrate(player, frame)
+      }
+      // Tick timers in the same order as prepare(). Hit resolution and
+      // follow-up selection stay entirely on the host.
+      for (const frame of frames) {
+        advanceCombat(player)
+        integrate(player, frame)
+      }
     },
   }
 }
-const q = (n, a = 10) => Math.round(n * a)
-export function encode(arena, id, last = new Map(), ack = 0) {
-  const buf = new ArrayBuffer(1536),
-    v = new DataView(buf)
+
+const ground = 1,
+  wall = 2,
+  swimming = 4,
+  climbing = 8,
+  gliding = 16,
+  diving = 32,
+  wallRun = 64,
+  braking = 128,
+  rope = 256,
+  secondary = 512,
+  ledge = 1024,
+  hit = 2048,
+  charge = 4096,
+  bank = 8192,
+  pair = 16384,
+  attack = 32768
+function flagsFor(p) {
+  return (
+    (p.ground ? ground : 0) |
+    (p.wall ? wall : 0) |
+    (p.swimming ? swimming : 0) |
+    (p.climbing ? climbing : 0) |
+    (p.gliding ? gliding : 0) |
+    (p.diving ? diving : 0) |
+    (p.wallRun ? wallRun : 0) |
+    (p.braking ? braking : 0) |
+    (p.rope ? rope : 0) |
+    (p.secondary ? secondary : 0) |
+    (p.ledge ? ledge : 0) |
+    (p.hit ? hit : 0) |
+    (p.charge ? charge : 0) |
+    (p.bank ? bank : 0) |
+    (p.grip >= 0 || p.grippedBy >= 0 ? pair : 0) |
+    (p.action || p.combo || p.confirmed || p.pursuit ? attack : 0)
+  )
+}
+
+const deadline = (time, tick) => Math.max(0, Math.min(255, (time || 0) - tick))
+const dist2 = (p, q) => (p.x - q.x) ** 2 + (p.y - q.y) ** 2 + (p.z - q.z) ** 2
+
+// Every packet is self-contained for the local actor. Remote actors can sleep
+// until their next update. Reliable ordered WS delivery allows sparse updates.
+export function encode(
+  arena,
+  id,
+  last = new Map(),
+  ack = 0,
+  view = id,
+  only = null,
+  heldTicks = 0,
+) {
+  const v = new DataView(new ArrayBuffer(128 + 96 * arena.actors.length))
   let n = 0
-  const byte = (x) => v.setUint8(n++, x),
-    short = (x) => {
-      v.setInt16(n, x, true)
-      n += 2
-    },
-    float = (x) => {
-      v.setFloat32(n, x, true)
-      n += 4
+  const byte = (x) => v.setUint8(n++, x)
+  function word(x) {
+    v.setUint16(n, x, true)
+    n += 2
+  }
+  function float(x) {
+    v.setFloat32(n, x, true)
+    n += 4
+  }
+  function point(p, exact) {
+    if (exact) {
+      float(p.x)
+      float(p.y)
+      float(p.z)
+    } else {
+      word(scaled(p.x, 10))
+      word(scaled(p.y, 10))
+      word(scaled(p.z, 10))
     }
-  short(ack)
-  short(arena.tick)
-  short(q(arena.ring.x))
-  short(q(arena.ring.z))
-  short(q(arena.ring.r))
-  const me = arena.actors[id],
-    full = arena.tick % 60 === 0
-  for (const a of arena.actors) {
-    const prev = last.get(a.id)
+  }
+  word(ack)
+  v.setUint32(n, arena.tick, true)
+  n += 4
+  word(scaled(arena.ring.x, 10))
+  word(scaled(arena.ring.z, 10))
+  word(scaled(arena.ring.r, 10))
+  const me = arena.actors[view],
+    keyframe = arena.tick % 60 === 0 || arena.done
+  for (const p of arena.actors) {
+    const local = id === p.id
+    if (!local && only && !only.has(p.id)) continue
+    const prev = last.get(p.id)
     const info =
-      (a.downBy >= 0 ? 128 | (a.downBy + 1) : a.owner + 1) |
-      (a.gliding ? 16 : 0) |
-      (a.flame ? 32 : 0) |
-      (a.trip ? 64 : 0)
-    // Actor indexes use five bits. The spare bits carry locomotion and
-    // select float X/Z for distant districts outside the decimeter grid.
-    // A rounded local coordinate can cross a wall and place prediction on the roof.
-    const wide =
-      a.id === id ||
-      [a.x, a.z, a.rope?.x, a.rope?.z].some((x) => Math.abs(x) > 3200)
-    const position = wide ? float : (x) => short(q(x))
-    const tag =
-      a.id | (a.climbing ? 32 : 0) | (a.swimming ? 64 : 0) | (wide ? 128 : 0)
-    const flags =
-      (a.ground ? 1 : 0) |
-      (a.wall ? 2 : 0) |
-      (a.rope ? 4 : 0) |
-      (a.hit ? 8 : 0) |
-      (a.action << 4)
-    if (
-      prev &&
-      !full &&
-      a.id !== id &&
-      prev.hp === a.hp &&
-      prev.tag === tag &&
-      prev.info === info
-    ) {
-      const d = dist(a, me)
+      (p.downBy >= 0 ? 128 | (p.downBy + 1) : p.owner + 1) |
+      (p.flame ? 16 : 0) |
+      (p.trip ? 32 : 0) |
+      (p.hp % 1 ? 64 : 0)
+    const flags = flagsFor(p)
+    const yaw = scaled(angle(p.yaw), 40)
+    if (!local) {
+      const range = dist2(p, me)
+      // Never sleep an impact, change of allegiance, or elimination.
       if (
-        (!a.hp && a.downBy < 0) ||
-        arena.tick % (d > 120 ? 15 : d > 48 ? 6 : 3) !== 0
-      )
-        continue
-      if (
-        !a.action &&
-        !a.rope &&
-        flags === prev.flags &&
-        q(a.x) === prev.x &&
-        q(a.y) === prev.y &&
-        q(a.z) === prev.z &&
-        q(a.yaw, 20) === prev.yaw
-      )
-        continue
+        prev &&
+        !only &&
+        !keyframe &&
+        prev.hp === p.hp &&
+        prev.info === info &&
+        !(flags & pair || prev.flags & pair)
+      ) {
+        if (!p.hp && p.downBy < 0) continue
+        if (range > 120 ** 2 && arena.tick % 15 !== 0) continue
+        if (range > 48 ** 2 && range <= 120 ** 2 && arena.tick % 6 !== 0)
+          continue
+        if (
+          flags === prev.flags &&
+          !(flags & (rope | attack | charge | bank)) &&
+          yaw === prev.yaw &&
+          p.x === prev.x &&
+          p.y === prev.y &&
+          p.z === prev.z &&
+          p.vx === prev.vx &&
+          p.vy === prev.vy &&
+          p.vz === prev.vz
+        )
+          continue
+      }
+      last.set(p.id, {
+        flags,
+        info,
+        hp: p.hp,
+        yaw,
+        x: p.x,
+        y: p.y,
+        z: p.z,
+        vx: p.vx,
+        vy: p.vy,
+        vz: p.vz,
+      })
     }
-    last.set(a.id, {
-      flags,
-      tag,
-      info,
-      x: q(a.x),
-      y: q(a.y),
-      z: q(a.z),
-      yaw: q(a.yaw, 20),
-      hp: a.hp,
-    })
-    byte(tag)
-    byte(a.hp)
+    const exact = local || Math.abs(p.x) > 3050 || Math.abs(p.z) > 3050
+    const moving = !!(local || p.vx || p.vy || p.vz)
+    byte(p.id | (exact ? 128 : 0) | (moving ? 64 : 0) | (flags > 255 ? 32 : 0))
     byte(info)
-    byte(flags)
-    // Consecutive moves can have the same action but different poses.
-    // Send the remaining time with the actual move, even on a repeat.
-    if (a.action) byte(q(a.anim, 100))
-    if (a.action || a.id === id) byte(moveNumber.get(a.combo) || 0)
-    position(a.x)
-    short(q(a.y))
-    position(a.z)
-    byte(q(a.yaw, 20))
-    for (const k of ['vx', 'vy', 'vz'])
-      byte(q(Math.min(63, Math.max(-63, a[k])), 2))
-    if (a.rope) {
-      position(a.rope.x)
-      short(q(a.rope.y))
-      position(a.rope.z)
-      short(q(a.rope.len))
-      byte(Math.min(255, q(a.rope.age, 30)))
+    if (info & 64) float(p.hp)
+    else byte(p.hp)
+    if (flags > 255) word(flags)
+    else byte(flags)
+    point(p, exact)
+    if (local) word(scaled(angle(p.yaw), 10000))
+    else byte(yaw)
+    if (moving) {
+      if (local) {
+        word(scaled(p.vx, 256))
+        word(scaled(p.vy, 256))
+        word(scaled(p.vz, 256))
+      } else {
+        for (const speed of [p.vx, p.vy, p.vz])
+          byte(Math.max(-128, Math.min(127, scaled(speed, 2))))
+      }
     }
-    if (a.id === id) {
-      byte(a.energy)
-      byte(a.kills)
-      short(a.damage)
-      byte(q(a.cd, 30))
-      byte(q(a.lock, 30))
-      byte(a.place || 0)
-      byte(q(a.stun, 30))
-      byte(a.air)
-      byte(q(a.inv, 30))
-      short(a.held)
-      byte(q(a.castDelay, 100))
-      byte(q(a.window, 100))
-      byte(q(a.footing, 100))
+    if (flags & rope) {
+      point(p.rope, exact)
+      if (local) float(p.rope.len)
+      else word(scaled(p.rope.len, 128))
+      word(Math.min(65535, scaled(p.rope.age, 30)))
     }
+    if (flags & secondary) point(p.secondary, exact)
+    if (flags & ledge) point(p.ledge, exact)
+    if (flags & charge) byte(scaled(p.charge, 100))
+    if (flags & bank) byte(scaled(p.bank, 127))
+    if (flags & pair) {
+      byte(p.grip >= 0 ? p.grip + 1 : 0)
+      byte(p.grippedBy >= 0 ? p.grippedBy + 1 : 0)
+      byte(deadline(p.gripUntil, arena.tick))
+    }
+    if (flags & attack || local) {
+      byte(p.action | (p.confirmed ? 16 : 0) | (p.pursuit ? 32 : 0))
+      byte(moveByCode(p.k, p.combo)?.id || 0)
+      byte(centiseconds(p.anim))
+      byte((p.focus ?? -1) + 1)
+      word(p.serial)
+    }
+    if (!local) continue
+    word(p.held)
+    byte(Math.min(22, heldTicks))
+    byte(p.kills)
+    word(p.damage)
+    byte(p.place || 0)
+    byte(centiseconds(p.window))
+    byte(ticks(p.cd))
+    byte(ticks(p.lock))
+    byte(ticks(p.inv))
+    byte(ticks(p.stun))
+    byte(deadline(p.counterUntil, arena.tick))
+    byte(deadline(p.stunCap, arena.tick))
+    byte(deadline(p.immuneUntil, arena.tick))
+    byte(
+      (p.travelTicks || 0) | (p.preventGrab ? 64 : 0) | (p.pending ? 128 : 0),
+    )
+    if (p.travelTicks) word(scaled(angle(p.travelYaw), 10000))
+    if (p.pending) point(p.pending, true)
+    byte(centiseconds(p.miss))
+    word(p.casts)
+    if (p.k === 3) byte(p.lift)
   }
-  return new Uint8Array(buf, 0, n)
+  return new Uint8Array(v.buffer, 0, n)
 }
+
 export function decode(buf, arena, id) {
+  const v = viewOf(buf)
   let n = 0
-  const v = ArrayBuffer.isView(buf)
-      ? new DataView(buf.buffer, buf.byteOffset, buf.byteLength)
-      : new DataView(buf),
-    byte = () => v.getUint8(n++),
-    signed = () => v.getInt8(n++),
-    short = () => {
-      n += 2
-      return v.getInt16(n - 2, true)
-    },
-    float = () => {
-      n += 4
-      return v.getFloat32(n - 4, true)
-    }
-  const ack = short() & 65535
-  arena.tick = short()
+  const byte = () => v.getUint8(n++),
+    signed = () => v.getInt8(n++)
+  function word() {
+    n += 2
+    return v.getUint16(n - 2, true)
+  }
+  function short() {
+    n += 2
+    return v.getInt16(n - 2, true)
+  }
+  function float() {
+    n += 4
+    return v.getFloat32(n - 4, true)
+  }
+  function point(exact, p = {}) {
+    p.x = exact ? float() : short() / 10
+    p.y = exact ? float() : short() / 10
+    p.z = exact ? float() : short() / 10
+    return p
+  }
+  function until() {
+    const left = byte()
+    return left ? arena.tick + left : 0
+  }
+  const ack = word()
+  arena.tick = v.getUint32(n, true)
+  n += 4
   arena.t = arena.tick / 30
-  arena.ring = { x: short() / 10, z: short() / 10, r: short() / 10 }
-  while (n < buf.byteLength) {
+  arena.ring = { x: short() / 10, z: short() / 10, r: word() / 10 }
+  while (n < v.byteLength) {
     const tag = byte(),
-      a = arena.actors[tag & 31]
-    a.climbing = !!(tag & 32)
-    a.swimming = !!(tag & 64)
-    const position = tag & 128 ? float : () => short() / 10
-    a.hp = byte()
+      p = arena.actors[tag & 31],
+      exact = !!(tag & 128)
+    const local = p.id === id
     const info = byte()
-    a.owner = info & 128 ? -1 : (info & 15) - 1
-    a.downBy = info & 128 ? (info & 15) - 1 : -1
-    a.gliding = !!(info & 16)
-    a.flame = !!(info & 32)
-    a.onFerry = !!(info & 64)
-    const f = byte()
-    a.ground = !!(f & 1)
-    a.wall = !!(f & 2)
-    a.hit = f & 8 ? 0.14 : 0
-    a.action = f >> 4
-    a.anim = a.action ? byte() / 100 : 0
-    a.combo = a.action || a.id === id ? (chains[byte() - 1]?.[0] ?? '') : ''
-    a.x = position()
-    a.y = short() / 10
-    a.z = position()
-    a.yaw = signed() / 20
-    a.vx = signed() / 2
-    a.vy = signed() / 2
-    a.vz = signed() / 2
-    a.rope =
-      f & 4
+    p.owner = info & 128 ? -1 : (info & 15) - 1
+    p.downBy = info & 128 ? (info & 15) - 1 : -1
+    p.flame = !!(info & 16)
+    p.onFerry = !!(info & 32)
+    p.hp = info & 64 ? float() : byte()
+    const flags = tag & 32 ? word() : byte()
+    p.climbing = !!(flags & climbing)
+    p.swimming = !!(flags & swimming)
+    p.ground = !!(flags & ground)
+    p.wall = !!(flags & wall)
+    p.wallRun = !!(flags & wallRun)
+    p.diving = !!(flags & diving)
+    p.gliding = !!(flags & gliding)
+    p.braking = !!(flags & braking)
+    p.hit = flags & hit ? 0.14 : 0
+    point(exact, p)
+    p.yaw = local ? short() / 10000 : signed() / 40
+    if (tag & 64) {
+      p.vx = local ? short() / 256 : signed() / 2
+      p.vy = local ? short() / 256 : signed() / 2
+      p.vz = local ? short() / 256 : signed() / 2
+    } else p.vx = p.vy = p.vz = 0
+    p.rope =
+      flags & rope
         ? {
-            x: position(),
-            y: short() / 10,
-            z: position(),
-            len: short() / 10,
-            age: byte() / 30,
+            ...point(exact),
+            len: local ? float() : word() / 128,
+            age: word() / 30,
           }
         : null
-    if (a.id === id) {
-      a.energy = byte()
-      a.kills = byte()
-      a.damage = short()
-      a.cd = byte() / 30
-      a.lock = byte() / 30
-      a.place = byte()
-      a.stun = byte() / 30
-      a.air = byte()
-      a.inv = byte() / 30
-      a.held = short() & 65535
-      a.castDelay = byte() / 100
-      a.window = byte() / 100
-      a.footing = byte() / 100
+    p.secondary = flags & secondary ? point(exact) : null
+    p.ledge = flags & ledge ? point(exact) : null
+    p.charge = flags & charge ? byte() / 100 : 0
+    p.bank = flags & bank ? signed() / 127 : 0
+    p.grip = flags & pair ? byte() - 1 : -1
+    p.grippedBy = flags & pair ? byte() - 1 : -1
+    p.gripUntil = flags & pair ? until() : 0
+    if (flags & attack || local) {
+      const action = byte()
+      p.action = action & 15
+      p.confirmed = !!(action & 16)
+      p.pursuit = !!(action & 32)
+      p.combo = routes(p.k)[byte() - 1]?.code ?? ''
+      p.anim = byte() / 100
+      p.focus = byte() - 1
+      p.serial = word()
+    } else {
+      p.action = p.anim = 0
+      p.confirmed = p.pursuit = false
+      p.combo = ''
+      p.focus = -1
     }
+    if (!local) continue
+    p.held = word()
+    p.heldTicks = byte()
+    p.kills = byte()
+    p.damage = word()
+    p.place = byte()
+    p.window = byte() / 100
+    p.cd = byte() / 30
+    p.lock = byte() / 30
+    p.inv = byte() / 30
+    p.stun = byte() / 30
+    p.counterUntil = until()
+    p.stunCap = until()
+    p.immuneUntil = until()
+    const meta = byte()
+    p.travelTicks = meta & 63
+    p.preventGrab = !!(meta & 64)
+    p.travelYaw = p.travelTicks ? short() / 10000 : 0
+    p.pending = meta & 128 ? point(true) : null
+    p.miss = byte() / 100
+    p.casts = word()
+    if (p.k === 3) p.lift = byte()
   }
   return ack
-}
-export function controls({ mask, tap, yaw, seq = 0 }) {
-  const out = new DataView(new ArrayBuffer(8))
-  out.setUint16(6, seq, true)
-  out.setUint16(0, mask, true)
-  out.setUint16(2, tap || 0, true)
-  out.setInt16(
-    4,
-    Math.round(Math.atan2(Math.sin(yaw), Math.cos(yaw)) * 1000),
-    true,
-  )
-  return new Uint8Array(out.buffer)
 }

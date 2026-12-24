@@ -131,7 +131,7 @@ test('courier interception uses strike range, drops a parcel, and rewards only t
   intercept(g, a, 42)
   assert.equal(g.jobs.drop, 0)
   a.y = flight.y + 9
-  g.strike(a, 'C')
+  intercept(g, a, 17)
   assert.equal(g.jobs.drop, 26)
   assert.equal(events(g, 'parcel').length, 1)
   intercept(g, b, 1000)
@@ -245,15 +245,15 @@ test('out-of-ring jobs cannot be tracked, intercepted, or collected', () => {
   assert.deepEqual([a.item, a.gate, g.jobs.drop], [0, 0, 0])
 })
 
-test('Rush increases forward acceleration by 15% and expires without a second activation', () => {
+test('Rush increases sustained speed by 15% and expires without a second activation', () => {
   const g = arena(),
     a = g.actors[0],
     base = { ...a }
   a.item = 1
   trigger(g, a)
   const order = { mask: 1, yaw: 0 }
-  integrate(base, order)
-  integrate(a, order)
+  for (let i = 0; i < 10; i++) integrate(base, order)
+  for (let i = 0; i < 10; i++) integrate(a, order)
   assert.ok(Math.abs(a.vz / base.vz - 1.15) < 1e-5)
   trigger(g, a)
   assert.equal(events(g, 'boost').length, 1)
@@ -271,19 +271,15 @@ test('Guard absorbs 18, ignores ring damage, and Rage counts only three damaging
   b.item = 2
   trigger(g, a)
   trigger(g, b)
-  const hp = b.hp,
-    energy = a.energy
+  const hp = b.hp
   g.hurt(a, hench, 5)
   g.hurt(b, b, 3)
   g.hurt(a, b, 12)
-  assert.deepEqual([b.hp, b.uses, a.energy, a.uses], [hp - 3, 6, energy, 3])
+  assert.deepEqual([b.hp, b.uses, a.uses], [hp - 3, 6, 3])
   g.hurt(a, b, 9)
-  assert.deepEqual(
-    [b.hp, b.boost, a.energy, a.uses],
-    [hp - 6, 0, energy + 5, 2],
-  )
+  assert.deepEqual([b.hp, b.boost, a.uses], [hp - 9, 0, 2])
   for (let i = 0; i < 3; i++) g.hurt(a, b, 1)
-  assert.deepEqual([a.boost, a.uses, a.energy], [0, 0, energy + 15])
+  assert.deepEqual([a.boost, a.uses, b.hp], [0, 0, hp - 18])
 })
 
 test('JSON job updates and binary snapshots reconstruct human, bot, guard and parcel state', () => {
@@ -364,7 +360,7 @@ test('the host transmits the use input and job mutations once to each peer, with
   moveTo(g.actors[1], g.jobs.caches[0])
   host.tick()
   assert.equal(b.updates.length, 1)
-  b.input({ mask: 0, tap: 8192, yaw: 0 })
+  b.input({ mask: 0, tap: 8192, release: 8192, yaw: 0, seq: 1 })
   host.tick()
   assert.equal(g.actors[1].boost, g.jobs.caches[0].power)
   assert.equal(b.updates.length, 2)
@@ -386,11 +382,13 @@ test('Guard expiry takes effect before incoming attacks in both join orders', ()
       const hp = q.hp
       q.item = 2
       trigger(g, q)
-      time(g, q.until - 1 - remaining)
+      time(g, 10)
       const input = []
       input[attacker.id] = { mask: 64, yaw: 0 }
       g.step(input)
       assert.ok(attacker.action)
+      q.until = attacker.attack.when + remaining
+      while (g.tick < q.until - remaining) g.step()
       assert.equal(q.hp === hp, remaining === 1)
       assert.equal(q.boost, remaining === 1 ? 2 : 0)
     }

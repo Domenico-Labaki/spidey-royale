@@ -1,74 +1,86 @@
 import { test } from 'node:test'
 import assert from 'node:assert/strict'
-import { classic, mnb, savedLayout, rebind } from '../src/layout.js'
-import { keyboard, moveKeys } from '../src/controls.js'
-import { chains, buttons } from '../src/fighters.js'
-test('MNB strike, launch and use share modifiers and never open map or moves', () => {
-  const k = keyboard(mnb)
-  for (const [key, action, alt] of [
-    ['KeyM', 'Z', 'C'],
-    ['KeyN', 'X', 'Q'],
-    ['KeyB', 'Use', 'F'],
-  ]) {
-    assert.equal(k.down(key), buttons[action])
-    k.up(key)
-    k.down('ShiftLeft')
-    assert.equal(k.down(key), buttons[alt])
-    assert.equal(k.up('ShiftLeft'), 0)
-    assert.equal(k.mask(), buttons[alt])
-    k.up(key)
+import { actions, classic, mnb, rebind, savedLayout } from '../src/layout.js'
+import {
+  keyboard,
+  moveKeys,
+  commandStream,
+  cameraKeys,
+} from '../src/controls.js'
+import { routes, buttons as K } from '../src/fighters.js'
+
+test('M N B are literal keys, Shift never changes an attack, arrows move the camera alone', () => {
+  const kb = keyboard(),
+    camera = cameraKeys()
+  assert.equal(kb.down('ShiftLeft'), K.Shift)
+  assert.equal(kb.down('ShiftRight'), 0)
+  for (const k of 'MNB') {
+    assert.equal(kb.down('Key' + k), K[k])
+    assert.equal(kb.down('Key' + k), 0)
+    assert.equal(kb.up('Key' + k), K[k])
   }
-  assert.equal(k.accepts('KeyG'), false)
-  assert.equal(k.accepts('KeyL'), false)
+  assert.equal(kb.up('ShiftLeft'), 0)
+  assert.equal(kb.up('ShiftRight'), K.Shift)
+  assert.equal(kb.down('ArrowRight'), 0)
+  assert.ok(camera.down('ArrowRight'))
+  camera.up('ArrowRight')
+  assert.ok(camera.step(0.01).yaw > 0)
+  assert.equal(camera.step(0.01), null)
+  assert.equal(kb.mask(), 0)
 })
-test('arrows are reserved for look in both layouts, including climb and dive chords', () => {
-  for (const layout of [classic, mnb]) {
-    const k = keyboard(layout)
-    for (const code of ['ArrowUp', 'ArrowDown', 'ArrowLeft', 'ArrowRight']) {
-      assert.equal(k.accepts(code), false)
-    }
-    k.down('KeyW')
-    k.down('ShiftLeft')
-    assert.equal(k.mask(), buttons.W | buttons.Climb)
-    k.mask(true)
-    k.up('KeyW')
-    assert.equal(k.up('ShiftLeft'), 0)
-    for (const order of [
-      ['KeyS', 'ShiftLeft'],
-      ['ShiftRight', 'KeyS'],
-    ]) {
-      for (const code of order) k.down(code)
-      assert.equal(k.mask(), buttons.Ctrl)
-      for (const code of order) assert.equal(k.up(code), 0)
-    }
+test('saved layouts migrate old presets and avoid conflicts', () => {
+  assert.deepEqual(savedLayout(undefined), mnb)
+  const old = {
+    strike: 'M',
+    launch: 'N',
+    use: 'B',
+    map: 'G',
+    moves: 'L',
+    track: 'T',
   }
-})
-test('custom layouts swap conflicts, handle aliases and invalid saves, and label every combo correctly', () => {
-  const swapped = rebind(mnb, 'moves', 'M')
-  assert.equal(swapped.strike, 'L')
-  assert.equal(rebind(swapped, 'moves', 'W'), null)
-  assert.deepEqual(savedLayout(JSON.stringify(swapped)), swapped)
-  for (const value of [
-    '',
-    '{}',
-    'null',
-    JSON.stringify({ ...classic, launch: 'J' }),
-    JSON.stringify({ ...mnb, strike: '<script>' }),
-  ])
-    assert.deepEqual(savedLayout(value), classic)
-  for (const layout of [
-    classic,
-    mnb,
-    swapped,
-    rebind(swapped, 'strike', 'F'),
-  ]) {
-    const k = keyboard(layout)
-    for (const [seq] of chains)
-      for (const [i, input] of moveKeys(seq, 'keyboard', 0, layout).entries()) {
-        const parts = input.split(' + ')
-        if (parts.length > 1) k.down('ShiftLeft')
-        assert.equal(k.down('Key' + parts.at(-1)), buttons[seq[i]])
-        k.reset()
+  assert.deepEqual(savedLayout(JSON.stringify(old)), mnb)
+  assert.equal(savedLayout(JSON.stringify({ ...old, strike: 'H' })).strike, 'H')
+  for (const preset of [classic, mnb]) {
+    for (const k of Object.keys(actions)) {
+      const next = rebind(preset, k, 'H')
+      assert.equal(next[k], 'H')
+      assert.deepEqual(savedLayout(JSON.stringify(next)), next)
+      assert.equal(rebind(preset, k, 'W'), null)
+      assert.equal(
+        new Set(Object.values(next)).size,
+        Object.keys(actions).length,
+      )
+    }
+    assert.equal(rebind(preset, 'use', preset.moves).moves, preset.use)
+    for (let i = 0; i < 4; i++)
+      for (const row of routes(i)) {
+        for (const device of ['keyboard', 'pad', 'touch']) {
+          const sequence = moveKeys(row.code, device, i, preset)
+          assert.ok(sequence.length && sequence.every(Boolean))
+        }
       }
   }
+  assert.deepEqual(moveKeys('MNJMN'), ['M', 'N', 'Shift', 'M', 'N'])
+  assert.deepEqual(moveKeys('gNdN'), ['S + N', 'S + N'])
+  assert.deepEqual(moveKeys('cM', 'pad'), ['B', 'X'])
+})
+test('two rapid press/release cycles keep their own camera angles and a cancel clears pending inputs', () => {
+  const q = commandStream()
+  for (const yaw of [1, 2]) {
+    q.change(16, 0, 17, yaw, 0.3)
+    q.change(0, 16, 1, 9, 0.8)
+  }
+  for (const yaw of [1, 2])
+    assert.deepEqual(q.sample(0, 0, 0), {
+      mask: 1,
+      tap: 16,
+      release: 16,
+      yaw,
+      pitch: 0.3,
+    })
+  assert.equal(q.sample(1, 2, 3).tap, 0)
+  q.change(64, 0, 64, 0, 0)
+  q.reset()
+  assert.ok(q.sample(0, 0, 0).cancel)
+  assert.equal(q.sample(0, 0, 0).tap, 0)
 })

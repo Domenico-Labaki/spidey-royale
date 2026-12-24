@@ -113,11 +113,28 @@ function load(a, urgent = false) {
   return work
 }
 
+// A camera still pointing at the previous neighborhood can evict a new
+// destination while its textures are being painted. Reserve each requested
+// tile until every concurrent destination using it has finished loading.
+const reservations = new Map()
 export async function readyDistrict(x, z) {
   const near = nearby(x, z, 52)
+  for (const { key } of near)
+    reservations.set(key, (reservations.get(key) || 0) + 1)
+  try {
+    return await prepareDistrict(x, z, near)
+  } finally {
+    for (const { key } of near) {
+      const count = reservations.get(key) - 1
+      if (count) reservations.set(key, count)
+      else reservations.delete(key)
+    }
+  }
+}
+async function prepareDistrict(x, z, near) {
   const landed = await Promise.all(near.map((a) => load(a, true)))
   await Promise.all(landed.map((tile) => paint(tile, true)))
-  const buildings = near.flatMap((r) => tiles.get(r.key).buildings)
+  const buildings = landed.flatMap((tile) => tile.buildings)
   let best = null,
     cost = 1e9
   for (const b of buildings) {
@@ -303,7 +320,10 @@ export function outerCity(scene, material, streets) {
           })
       }
       for (const t of tiles.values())
-        if (Math.abs(x - t.x - 256) > 1130 || Math.abs(z - t.z - 256) > 1130)
+        if (
+          !reservations.has(t.key) &&
+          (Math.abs(x - t.x - 256) > 1130 || Math.abs(z - t.z - 256) > 1130)
+        )
           evict(t, scene)
     }
     let nearest = Infinity,

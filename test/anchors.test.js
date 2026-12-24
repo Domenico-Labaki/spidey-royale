@@ -1,0 +1,131 @@
+import { test } from 'node:test'
+import assert from 'node:assert/strict'
+import {
+  chooseAnchor,
+  clear,
+  floor,
+  mountRegion,
+  start,
+} from '../src/island.js'
+import { initialMotion, integrate } from '../src/motion.js'
+import { buttons as key } from '../src/fighters.js'
+
+const point = ({ x, y, z }) => ({ x, y, z })
+const diver = (k, x, y, z) => ({
+  ...initialMotion(),
+  hp: 200,
+  x,
+  y,
+  z,
+  k,
+  yaw: 0,
+  ground: false,
+  vy: -55,
+  held: key.Ctrl,
+})
+const cast = { mask: key.Ctrl | key.Space, yaw: 0 }
+const tower = (x, z, h, a = 4, b = 4) => ({
+  x,
+  z,
+  h,
+  l: x - a,
+  t: z - b,
+  r: x + a,
+  b: z + b,
+  p: [x - a, z - b, x + a, z - b, x + a, z + b, x - a, z + b],
+})
+
+test('20 Midtown dive catches agree with the pre-cast surface and survive a held dive', () => {
+  for (let i = 0; i < 20; i++) {
+    const p = diver(
+      i % 3,
+      start.x + (i % 5) * 0.12,
+      175 - i * 0.07,
+      90 + i * 0.1,
+    )
+    p.vz = -19
+    const target = chooseAnchor({ ...p, vy: 0 }, 0)
+    assert.ok(target && target.y > p.y && target.z < p.z && clear(p, target))
+    assert.ok(floor(target.x, target.z, 0.1) >= target.y)
+    for (let frame = 0; frame < 8; frame++) {
+      integrate(p, cast)
+      assert.deepEqual(point(p.rope), target)
+      assert.equal(p.casts, 1)
+      assert.ok(!p.diving)
+    }
+    assert.ok(p.vy > -15)
+  }
+})
+
+test('a low side catch is available at the apex and stays unreachable in 20 blocked dives', () => {
+  const base = diver(0, 4650, 40, 4100)
+  const release = mountRegion({ buildings: [tower(4670, 4106, 42)] })
+  try {
+    const target = chooseAnchor(base, 0)
+    assert.ok(target && target.y === 42 && clear(base, target))
+    assert.deepEqual(chooseAnchor({ ...base, vy: 0 }, 0), target)
+    assert.equal(chooseAnchor({ ...base, y: 100 }, 0), null)
+    const remove = mountRegion({ buildings: [tower(4660, 4103, 240)] })
+    try {
+      for (let i = 0; i < 20; i++) {
+        const p = { ...base, k: i % 3, y: 40 - i * 0.035, z: 4100 + i * 0.013 }
+        assert.equal(clear(p, target), false)
+        integrate(p, cast)
+        assert.equal(p.rope, null)
+        assert.equal(p.casts, 0)
+        assert.ok(p.miss > 0)
+      }
+    } finally {
+      remove()
+    }
+    assert.deepEqual(chooseAnchor(base, 0), target)
+  } finally {
+    release()
+  }
+})
+
+test('thin obstacles block a segment and symmetric targets do not depend on region load order', () => {
+  const p = diver(0, 4600, 30, 4200)
+  const blocks = [tower(4580, 4160, 60), tower(4620, 4160, 60)]
+  const read = (rows) => {
+    const remove = rows.map((b) => mountRegion({ buildings: [b] }))
+    try {
+      return chooseAnchor(p, 0)
+    } finally {
+      for (const drop of remove) drop()
+    }
+  }
+  const hook = read(blocks)
+  assert.ok(hook)
+  assert.deepEqual(read([...blocks].reverse()), hook)
+  const remove = mountRegion({
+    buildings: [tower(4600, 4185.666, 70, 30, 0.015)],
+  })
+  try {
+    assert.equal(clear(p, hook), false)
+  } finally {
+    remove()
+  }
+  assert.equal(clear(p, hook), true)
+})
+
+test('a missed cast never fires on a later frame and a failed transfer preserves its original attachment', () => {
+  const p = diver(0, 4650, 40, 4100)
+  integrate(p, cast)
+  assert.equal(p.rope, null)
+  const remove = mountRegion({ buildings: [tower(4650, 4060, 65)] })
+  try {
+    integrate(p, cast)
+    assert.equal(p.rope, null)
+    integrate(p, { mask: 0, yaw: 0 })
+    integrate(p, cast)
+    const a = point(p.rope)
+    integrate(p, { mask: 0, yaw: 0 })
+    integrate(p, { mask: key.Space, yaw: Math.PI })
+    integrate(p, { mask: 0, yaw: 0 })
+    assert.deepEqual(point(p.rope), a)
+    assert.equal(p.casts, 1)
+  } finally {
+    remove()
+  }
+})

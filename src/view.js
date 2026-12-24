@@ -3,7 +3,9 @@ import { beacons, waypoint } from './beacons.js'
 import { city, halo } from './city.js'
 import { rig, fighterScale, henchmanScale } from './rig.js'
 import { floor, clamp, chooseAnchor } from './island.js'
-import { heroes } from './fighters.js'
+import { heroes, buttons, actionDuration, contactTime } from './fighters.js'
+import { followCamera } from './follow-camera.js'
+import { smooth } from './choreography.js'
 import { predictLanding } from './landing.js'
 import { nameplate } from './markers.js'
 import { dist, waterline } from './sim.js'
@@ -55,7 +57,6 @@ export function view(canvas, overlay) {
     h,
     hero = -1,
     age = 0,
-    shake = 0,
     camReady = false,
     session,
     models = []
@@ -215,13 +216,95 @@ export function view(canvas, overlay) {
   function burst(a, k, boom = false) {
     const col = heroes[k].glow
     fx.push({ x: a.x, y: a.y + fighterScale, z: a.z, age: 0, col, boom })
-    shake = reduced.matches ? 0 : boom ? 0.23 : 0.095
   }
-  const ropeMat = new T.LineBasicMaterial({ color: 0xefffff })
+  function shield(a) {
+    fx.push({
+      x: a.x,
+      y: a.y + fighterScale,
+      z: a.z,
+      age: 0,
+      col: '#68ddff',
+      shield: true,
+    })
+  }
+  const boom = followCamera(camera, floor, waterline)
+  const ropeMat = [0xeaffff, 0x8dcfff, 0x8772ec, 0xb5ff99].map(
+    (color) => new T.LineBasicMaterial({ color }),
+  )
+  const pulseMat = heroes.map(
+    (q) =>
+      new T.LineBasicMaterial({
+        color: q.glow,
+        transparent: true,
+        opacity: 0.88,
+        blending: T.AdditiveBlending,
+        depthWrite: false,
+      }),
+  )
+  const cable = (material, points = 2) => {
+    const geometry = new T.BufferGeometry()
+    geometry.setAttribute(
+      'position',
+      new T.BufferAttribute(new Float32Array(points * 3), 3).setUsage(
+        T.DynamicDrawUsage,
+      ),
+    )
+    const line = new T.Line(geometry, material)
+    line.frustumCulled = false
+    line.visible = false
+    return line
+  }
+  function drawCable(line, socket, end) {
+    line.visible = !!end
+    if (!end) return
+    const attr = line.geometry.attributes.position
+    socket.getWorldPosition(tmp)
+    attr.setXYZ(0, tmp.x, tmp.y, tmp.z)
+    attr.setXYZ(1, end.x, end.y, end.z)
+    attr.needsUpdate = true
+  }
+  const destination = new V()
+  function strikeTrace(m, a, clip, enemy) {
+    const pulse = m.pulse
+    pulse.visible = false
+    if (!clip || !a.confirmed || !enemy || clip.elapsed < clip.contact - 1e-5)
+      return
+    const decay = (clip.elapsed - clip.contact) / (clip.a === 6 ? 0.17 : 0.102)
+    if (decay > 1) return
+    const tip = m.socket(clip.side, clip.kick)
+    tip.getWorldPosition(tmp)
+    destination.copy(enemy)
+    destination.y += clamp(0.5 * clip.height, 0.28, 0.87)
+    if (tmp.distanceToSquared(destination) < 0.035) return
+    // The short taper bridges fast moving targets at the server-confirmed
+    // contact, and naturally contracts back to the launching wrist.
+    const attr = pulse.geometry.attributes.position
+    const end = clamp(1 - (decay - 0.4) * 1.67, 0, 1)
+    for (let i = 0; i < attr.count; i++) {
+      const u = i / (attr.count - 1)
+      const f = end * u
+      const curve =
+        sin(PI * u) *
+        (0.044 + 0.019 * sin(timeCode(a) * 11 + u * 27)) *
+        (i % 2 === 0 ? 1 : -1)
+      attr.setXYZ(
+        i,
+        tmp.x + (destination.x - tmp.x) * f + curve,
+        tmp.y + (destination.y - tmp.y) * f + curve * 0.57,
+        tmp.z + (destination.z - tmp.z) * f + curve,
+      )
+    }
+    attr.needsUpdate = true
+    pulse.visible = true
+  }
+  function timeCode(a) {
+    return (a.serial || 0) + (a.anim || 0)
+  }
+
   function init(g, id) {
     for (const m of models) {
       scene.remove(m.group)
-      m.line.geometry.dispose()
+      for (const line of [m.line, m.brake, m.pulse]) line.geometry.dispose()
       m.dispose()
     }
     session = g
@@ -230,34 +313,30 @@ export function view(canvas, overlay) {
       const model = rig(a.k, a.hench, a.id === id),
         group = new T.Group(),
         shadow = new T.Mesh(shadowGeo, shadowMat)
-      const line = new T.Line(
-        new T.BufferGeometry().setFromPoints([new V(), new V()]),
-        ropeMat,
-      )
-      group.add(model.root, shadow, line)
+      const line = cable(ropeMat[a.k]),
+        brake = cable(ropeMat[a.k]),
+        pulse = cable(pulseMat[a.k], 13)
+      group.add(model.root, shadow, line, brake, pulse)
       scene.add(group)
-      line.frustumCulled = false
+      model.root.scale.setScalar(a.hench ? henchmanScale : fighterScale)
       const p = new V(a.x, a.y, a.z)
       return {
         ...model,
         group,
         shadow,
         line,
+        brake,
+        pulse,
         p,
-        prev: p.clone(),
-        y: 0,
-        flare: 0,
+        y: PI - a.yaw,
       }
     })
   }
   const plates = []
   const fighterBounds = new T.Sphere(new V(), 2.1)
-  const tmp = new V(),
-    look = new V(),
-    ideal = new V()
-  let pullback = 0,
-    rise = 0,
-    extension = 1
+  const tmp = new V()
+  let cue = null,
+    nextCue = 0
   function project(x, y, z) {
     tmp.set(x, y, z).project(camera)
     if (tmp.z > 1 || tmp.z < 0) return null
@@ -267,93 +346,117 @@ export function view(canvas, overlay) {
     if (g !== session) init(g, id)
     const me = g.actors[id],
       focus = me.hp ? me : g.actors.find((a) => !a.hench && a.hp) || me
-    const speed = hypot(focus.vx, focus.vz, focus.vy * 0.55),
-      s = sin(yaw),
-      c = cos(yaw)
-    const f = clamp(speed / 37, 0, 1)
+    const speed = hypot(focus.vx, focus.vz, focus.vy * 0.55)
+    const motion = !reduced.matches
+    const f = clamp(speed / 23, 0, 1)
     const m0 = models[focus.id]
-    if (m0 !== session.watched || m0.p.distanceTo(focus) > 60) {
-      camReady = false
+    if (session.watched !== m0 || m0.p.distanceToSquared(focus) > 100) {
       session.watched = m0
+      camReady = false
+      nextCue = nextPrediction = 0
     }
+
+    // First establish displayed transforms for both partners. A grab
+    // must never read last frame's hand position due to join order.
     for (const a of g.actors) {
-      const m = models[a.id],
-        near = a.id === focus.id || dist(focus, a) < 145
-      m.group.visible = (a.hp > 0 || a.downBy === focus.id) && near
-      if (!m.group.visible) {
-        m.root.visible = false
+      const m = models[a.id]
+      const visible =
+        (a.hp > 0 || a.downBy === focus.id) &&
+        (a === focus || dist(focus, a) < 145)
+      if (!visible) {
+        m.group.visible = m.root.visible = false
         continue
       }
-      m.p.lerp(
-        tmp.set(a.x, a.y, a.z),
-        camReady ? 1 - exp(-dt * (a === focus ? 27 : 15)) : 1,
-      )
-      const p = m.p
-      m.root.position.copy(p)
-      const ry = PI - a.yaw
-      m.y +=
-        Math.atan2(sin(ry - m.y), cos(ry - m.y)) *
-        (camReady ? 1 - exp(-dt * 17) : 1)
-      m.root.rotation.y = m.y
-      m.root.scale.setScalar(a.hench ? henchmanScale : fighterScale)
-      if (a.ground && a.y === 0) m.root.position.y += 0.022
-      m.pose(a, t)
-      const deck = floor(p.x, p.z)
-      m.shadow.position.set(p.x, deck ? deck + 0.012 : 0.048, p.z)
-      m.shadow.visible =
-        !a.swimming && p.y >= 0 && p.y - m.shadow.position.y < 8
-      m.line.visible = !!a.rope
-      if (a.rope) {
-        m.hand.getWorldPosition(tmp)
-        const attr = m.line.geometry.attributes.position
-        attr.setXYZ(0, tmp.x, tmp.y, tmp.z)
-        attr.setXYZ(1, a.rope.x, a.rope.y, a.rope.z)
-        attr.needsUpdate = true
+      const snap =
+        !camReady || !m.group.visible || m.p.distanceToSquared(a) > 64
+      m.group.visible = true
+      // Keep a two-hand pivot until the hips pass the roof. This short
+      // visual transition never delays an attack or changes a landing.
+      if (m.edge && a.ground && !snap) {
+        m.vault = { edge: m.edge, start: t, from: m.p.clone(), phase: 0 }
       }
+      m.edge = a.ledge
+      if (m.vault) {
+        const f = (m.vault.phase = clamp((t - m.vault.start) / 0.22, 0, 1))
+        if (
+          f >= 1 ||
+          snap ||
+          !a.ground ||
+          a.action ||
+          a.stun ||
+          a.grippedBy >= 0 ||
+          hypot(a.vx, a.vz) > 3
+        )
+          m.vault = null
+      }
+      const paired = a.grip >= 0 || a.grippedBy >= 0 || a.ledge
+      const rate = paired ? 72 : a === focus ? 35 : 21
+      m.p.lerp(tmp.set(a.x, a.y, a.z), snap ? 1 : -Math.expm1(-dt * rate))
+      if (m.vault) {
+        const { from, phase } = m.vault
+        m.p.copy(from).lerp(tmp, smooth((phase - 0.22) / 0.78))
+        m.p.y =
+          from.y +
+          (a.y - from.y) * smooth(phase / 0.73) +
+          0.045 * sin(phase * PI)
+      }
+      m.root.position.copy(m.p)
+      if (a.ground && a.y === 0) m.root.position.y += 0.022
+      const holder = g.actors[a.grippedBy]
+      const heading = holder
+        ? Math.atan2(holder.x - a.x, a.z - holder.z)
+        : a.yaw
+      const delta = PI - heading - m.y
+      m.y +=
+        Math.atan2(sin(delta), cos(delta)) *
+        (snap || paired || a.climbing
+          ? 1
+          : -Math.expm1(-dt * (a.action ? 43 : 18)))
+      m.root.rotation.y = m.y
     }
     const p = m0.p
-    const ease = camReady ? 1 - exp(-dt * 7.4) : 1
-    const motion = reduced.matches ? 0 : 1
-    // Dolly back a little to show the approach. No aim changes from
-    // movement, momentum, rope direction or target acquisition.
-    rise +=
-      ((focus.swimming ? 0.31 : focus.climbing ? 0.84 : 0.71) - rise) * ease
-    pullback += (f - pullback) * (camReady ? 1 - exp(-dt * 5) : 1)
-    const camDist = 3.15 + pullback * (0.88 + motion * 0.72)
-    const down = pitch + 0.19
-    look.set(p.x, p.y + rise, p.z)
-    ideal.set(-s * cos(down), sin(down), c * cos(down)).multiplyScalar(camDist)
-    let reach = 1
-    for (let i = 0.06; i <= 1; i += 0.045) {
-      // While swimming the target sits below street level. Ignore an empty
-      // lot in this raycast or the camera collapses into the swimmer's head.
-      const roof = floor(look.x + ideal.x * i, look.z + ideal.z * i, 0.13)
-      const height = roof || (focus.swimming ? waterline : 0)
-      if (height > look.y + ideal.y * i - 0.11) {
-        reach = Math.max(0.065, i - 0.05)
-        break
-      }
-    }
-    extension = Math.min(reach, extension + (reach - extension) * ease)
-    ideal.multiplyScalar(extension).add(look)
-    const surface = floor(ideal.x, ideal.z) || (focus.swimming ? waterline : 0)
-    ideal.y = Math.max(ideal.y, 0.34 + surface)
-    camera.position.copy(ideal)
-    m0.root.visible = extension >= 0.18
-    if (shake > 0) {
-      camera.position.x += sin(t * 159) * shake * 0.45
-      camera.position.y += cos(t * 153) * shake * 0.45
-      shake = Math.max(0, shake - dt * 1.55)
-    }
-    if ((focus.trip || focus.onFerry) && p.z > 1670) {
-      camera.position.set(p.x - 29, p.y + 6, p.z + 20)
-      look.set((p.x - 269) / 2, (p.y + 39) / 2, (p.z + 1846) / 2)
-    }
-    camera.lookAt(look)
-    camera.fov = reduced.matches ? 65 : 63 + pullback * 5
-    camera.updateProjectionMatrix()
+    const showBody = boom(focus, p, yaw, pitch, dt, reduced.matches, !camReady)
     camReady = true
-    if (focus.ground || focus.climbing || focus.swimming || focus.wall) {
+    updateFrustum()
+
+    for (const a of g.actors) {
+      const m = models[a.id]
+      if (!m.group.visible) continue
+      fighterBounds.center.copy(m.p)
+      fighterBounds.center.y += fighterScale
+      m.root.visible =
+        m === m0 ? showBody : frustum.intersectsSphere(fighterBounds)
+      m.line.visible =
+        m.brake.visible =
+        m.pulse.visible =
+        m.shadow.visible =
+          false
+      if (
+        !m.root.visible &&
+        !a.rope &&
+        !a.secondary &&
+        !(a.action && a.confirmed)
+      )
+        continue
+      const other = models[a.grip >= 0 ? a.grip : a.focus]
+      const endpoint = other?.group.visible ? other.p : null
+      const clip = m.pose(a, t, false, endpoint, m.vault)
+      if (m.root.visible && !a.swimming && m.p.y >= 0) {
+        const deck = floor(m.p.x, m.p.z)
+        m.shadow.position.set(m.p.x, deck ? deck + 0.012 : 0.048, m.p.z)
+        m.shadow.visible = m.p.y >= deck - 0.02 && m.p.y - deck < 7
+      }
+      drawCable(m.line, m.hand, a.rope)
+      drawCable(m.brake, m.offHand, a.secondary)
+      strikeTrace(m, a, clip, endpoint)
+    }
+    if (
+      focus.ground ||
+      focus.climbing ||
+      focus.swimming ||
+      focus.wall ||
+      focus.ledge
+    ) {
       landing.visible = false
       nextPrediction = 0
     } else if (t >= nextPrediction) {
@@ -372,19 +475,18 @@ export function view(canvas, overlay) {
     ring.scale.set(g.ring.r, 1, g.ring.r)
     const goal = missions.show(g, focus, t, camera)
     sparks.position.copy(camera.position)
-    updateFrustum()
-    // The animated skin has no reliable static bounds. Cull its rig with a
-    // conservative sphere, leaving world-space lines, shadows and labels independent.
-    for (const m of models) {
-      if (m === m0 || !m.group.visible) continue
-      fighterBounds.center.copy(m.p)
-      fighterBounds.center.y += fighterScale
-      m.root.visible = frustum.intersectsSphere(fighterBounds)
-    }
     updateCity(t, camera, focus, frustum)
     gpu.clear()
     gpu.render(scene, camera)
     ctx.clearRect(0, 0, w, h)
+    if (focus.swimming && camera.position.y < waterline) {
+      const depth = clamp((waterline - camera.position.y) / 2.6, 0, 1)
+      const haze = ctx.createLinearGradient(0, 0, 0, h)
+      haze.addColorStop(0, 'rgba(34,190,196,.24)')
+      haze.addColorStop(1, 'rgba(3,27,54,' + (0.41 + 0.36 * depth) + ')')
+      ctx.fillStyle = haze
+      ctx.fillRect(0, 0, w, h)
+    }
     // Reserve space for the active route, then human players before bots and crew.
     plates.length = 0
     const route = waypoint(ctx, goal, focus, project, yaw, w, h)
@@ -403,24 +505,82 @@ export function view(canvas, overlay) {
           plates,
         )
     }
-    const steer = Number(!!(focus.held & 8)) - Number(!!(focus.held & 4))
-    const anchor =
+    // A small directional cue follows the attacker's wind-up. The cue
+    // ends at impact and never dodges, turns, or slows time for the player.
+    let danger = Infinity,
+      threat
+    for (const rival of g.actors) {
+      if (
+        !rival.hp ||
+        !rival.action ||
+        rival.confirmed ||
+        rival.focus !== focus.id
+      )
+        continue
+      const remaining =
+        rival.anim -
+        actionDuration(rival.action, rival.combo, rival.k) +
+        contactTime(rival.action, rival.combo, rival.k)
+      if (remaining > 0 && remaining < danger) {
+        danger = remaining
+        threat = rival
+      }
+    }
+    if (threat && danger <= 0.32) {
+      const heading =
+        Math.atan2(threat.x - focus.x, focus.z - threat.z) - yaw - PI / 2
+      ctx.save()
+      ctx.translate(w * 0.5, h * 0.5)
+      ctx.rotate(heading)
+      ctx.lineCap = 'round'
+      ctx.beginPath()
+      ctx.arc(0, 0, Math.max(34, h * 0.077), -0.38, 0.38)
+      ctx.strokeStyle = '#15172e'
+      ctx.lineWidth = 7
+      ctx.stroke()
+      ctx.strokeStyle = danger > 5 / 30 ? '#ffb230' : '#ff435c'
+      ctx.lineWidth = 4
+      ctx.stroke()
+      ctx.restore()
+    }
+    const canCast =
       focus.k !== 3 &&
       !focus.climbing &&
-      (focus.rope ||
-        ((!(focus.held & 16) || focus.castDelay > 0) &&
-          chooseAnchor(focus, yaw, steer)))
+      !focus.ledge &&
+      !focus.swimming &&
+      focus.hp &&
+      !focus.stun
+    if (!canCast || focus.rope) {
+      cue = null
+      nextCue = 0
+    } else if (t >= nextCue) {
+      const steer =
+        Number(!!(focus.held & buttons.D)) - Number(!!(focus.held & buttons.A))
+      cue = chooseAnchor(focus, yaw, steer, pitch)
+      nextCue = t + 1 / 15
+    }
+    const anchor = focus.rope || cue
     if (anchor) {
       const [x, y] = project(anchor.x, anchor.y, anchor.z) || []
-      if (x) {
-        ctx.strokeStyle = '#9efffa'
+      if (x !== undefined) {
+        ctx.strokeStyle = focus.rope ? '#9efffa' : 'rgba(219,255,254,.85)'
         ctx.lineWidth = 2
         ctx.beginPath()
-        ctx.arc(x, y, 7, 0, PI * 2)
+        ctx.arc(x, y, focus.rope ? 7 : 5, 0, PI * 2)
         ctx.stroke()
         ctx.fillStyle = '#d5ffff'
         ctx.fillRect(x - 1, y - 1, 3, 3)
       }
+    }
+    if (focus.charge > 0 || focus.miss > 0) {
+      ctx.save()
+      ctx.strokeStyle = focus.miss > 0 ? '#ff907e' : '#8affe9'
+      ctx.lineWidth = 3
+      ctx.beginPath()
+      const end = focus.miss > 0 ? 1 : focus.charge
+      ctx.arc(w * 0.5, h * 0.5, 15, -PI * 0.5, (2 * end - 0.5) * PI)
+      ctx.stroke()
+      ctx.restore()
     }
     if (focus.flame) {
       const pt = project(p.x, p.y + fighterScale, p.z)
@@ -466,6 +626,19 @@ export function view(canvas, overlay) {
       ctx.shadowBlur = 12
       ctx.lineWidth = 4
       ctx.beginPath()
+      if (e.shield) {
+        const size = 26 + u * 18
+        for (let i = 0; i < 6; i++) {
+          const angle = (PI * i) / 3 - PI / 2
+          ctx.lineTo(size * cos(angle), size * sin(angle))
+        }
+        ctx.closePath()
+        ctx.fillStyle = 'rgba(70,179,255,.2)'
+        ctx.fill()
+        ctx.stroke()
+        ctx.restore()
+        continue
+      }
       ctx.ellipse(0, 0, (e.boom ? 185 : 75) * u, 55 * u, -0.23, 0, 2 * PI)
       ctx.stroke()
       for (let j = 0; j < 13; j++) {
@@ -480,5 +653,5 @@ export function view(canvas, overlay) {
       ctx.restore()
     }
   }
-  return { menu, game, burst }
+  return { menu, game, burst, shield }
 }

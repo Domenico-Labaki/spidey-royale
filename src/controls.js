@@ -7,10 +7,6 @@ const base = {
   KeyA: buttons.A,
   KeyD: buttons.D,
   Space: buttons.Space,
-  ArrowUp: buttons.W,
-  ArrowDown: buttons.S,
-  ArrowLeft: buttons.A,
-  ArrowRight: buttons.D,
   // Earlier keyboard bindings still work.
   KeyZ: buttons.Z,
   KeyX: buttons.X,
@@ -62,7 +58,7 @@ export function keyboard(layout = classic) {
     down(code) {
       if (held.has(code)) return 0
       if (modifier(code)) {
-        if (!shift()) used = held.has('KeyS') || held.has('ArrowDown')
+        if (!shift()) used = held.has('KeyS')
         held.set(code, 0)
         return 0
       }
@@ -90,45 +86,42 @@ export function keyboard(layout = classic) {
     },
   }
 }
-const { sin, cos, atan2, hypot, exp } = Math
-function approachAngle(heading, target, amount, limit) {
-  const delta = atan2(sin(target - heading), cos(target - heading))
-  return heading + Math.min(limit, Math.max(-limit, delta * amount))
-}
 
-// Keep movement and the camera on one horizontal bearing. Limit corrections
-// from the anchor as we pass it, so a trailing rope cannot turn us around.
-export function followYaw(p, yaw, mask, target, dt) {
-  if (p.onFerry || p.trip) return yaw
-  const side = Number(!!(mask & 8)) - Number(!!(mask & 4))
-  const moving = !!(mask & (buttons.W | buttons.S)),
-    travel = !!(mask & buttons.Space)
-  // Both keyboard direction sets feed this bearing. Left and right turn
-  // even on their own, and steering takes precedence over combat tracking.
-  if (p.climbing && !side)
-    return approachAngle(yaw, p.yaw, 1 - exp(-dt * 6), dt * 2)
-  if (side) return yaw + side * dt * (travel ? 1.85 : moving ? 1.7 : 2.22)
-  if (target?.hp && !travel && !moving) {
-    const x = target.x - p.x,
-      z = target.z - p.z
-    if (hypot(x, z) < 0.8) return yaw
-    return approachAngle(yaw, atan2(x, -z), 1 - exp(-dt * 7), dt * 3.7)
+// Only explicit look input can turn the player's camera. Keep a small
+// impulse for very short taps that begin and end between animation frames.
+export function cameraKeys() {
+  const held = new Set()
+  const pending = new Set()
+  let time = 0
+  return {
+    down(code) {
+      if (!['ArrowUp', 'ArrowDown', 'ArrowRight', 'ArrowLeft'].includes(code))
+        return false
+      if (!held.has(code)) pending.add(code)
+      held.add(code)
+      return true
+    },
+    up(code) {
+      held.delete(code)
+    },
+    reset() {
+      held.clear()
+      pending.clear()
+      time = 0
+    },
+    step(dt) {
+      if (!held.size && !pending.size) {
+        time = 0
+        return null
+      }
+      const axis = (code) =>
+        held.has(code) ? dt : pending.has(code) ? 1 / 60 : 0
+      const speed = 1.35 + 1.35 * Math.min(1, time / 0.24)
+      const yaw = (axis('ArrowRight') - axis('ArrowLeft')) * speed
+      const pitch = (axis('ArrowDown') - axis('ArrowUp')) * speed * 0.63
+      pending.clear()
+      time += dt
+      return { yaw, pitch }
+    },
   }
-  const r = p.rope
-  if (r) {
-    const x = r.x - p.x,
-      z = r.z - p.z
-    const ahead = x * sin(yaw) - z * cos(yaw)
-    if (ahead > 7) {
-      yaw = approachAngle(yaw, atan2(x, -z), 1 - exp(-dt * 0.49), dt * 0.29)
-    }
-    if (p.vx * sin(yaw) - p.vz * cos(yaw) > 12)
-      yaw = approachAngle(
-        yaw,
-        atan2(p.vx, -p.vz),
-        1 - exp(-dt * 0.38),
-        dt * 0.24,
-      )
-  }
-  return yaw
 }

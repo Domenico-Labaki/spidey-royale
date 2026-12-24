@@ -1,8 +1,8 @@
 import { test } from 'node:test'
 import assert from 'node:assert/strict'
-import { keyboard, followYaw, moveKeys } from '../src/controls.js'
+import { keyboard, moveKeys } from '../src/controls.js'
 import { heroes, chains, buttons } from '../src/fighters.js'
-import { Arena, integrate, interaction, waterline, dt } from '../src/sim.js'
+import { Arena, integrate, interaction, waterline } from '../src/sim.js'
 import { start, battery, land, floor } from '../src/island.js'
 import { encode, decode } from '../src/wire.js'
 
@@ -63,13 +63,18 @@ test('tap Shift jumps while climb, dive, signature and dodge consume the modifie
   keys.reset()
   assert.equal(keys.up('ShiftLeft'), 0)
 })
-test('holding strike continues a chain, while an explicit launcher takes priority', () => {
+test('a held strike never repeats and each new tap advances the chain', () => {
   const g = new Arena(roster, 'royale', 4, false)
   g.actors.length = 2
   const [a, b] = g.actors
   Object.assign(a, { x: 0, y: 220, z: 0, ground: false })
   Object.assign(b, { x: 0, y: 220, z: -4, ground: false })
   for (let i = 0; i < 9; i++) g.step([{ mask: 64, yaw: 0 }])
+  assert.equal(a.combo, 'Z')
+  const hp = b.hp
+  for (let i = 0; i < 8; i++) g.step([{ mask: 64, yaw: 0 }])
+  assert.equal(b.hp, hp)
+  g.step([{ mask: 64, tap: 64, yaw: 0 }])
   assert.equal(a.combo, 'ZZ')
   g.step([{ mask: 64, tap: 128, yaw: 0 }])
   for (let i = 0; i < 6; i++) g.step([{ mask: 64, yaw: 0 }])
@@ -107,7 +112,7 @@ test('context key prefers recruit or ride to spending a power and never spends t
   g.step(press)
   assert.ok(a.trip && a.item === 2)
 })
-test('the rope pulls velocity and camera toward the actual side of its anchor', () => {
+test('the rope pulls velocity toward the actual side of its anchor', () => {
   for (const sign of [-1, 1]) {
     const p = roam()
     Object.assign(p, {
@@ -115,27 +120,26 @@ test('the rope pulls velocity and camera toward the actual side of its anchor', 
       y: 240,
       z: 0,
       ground: false,
+      held: buttons.Space,
       rope: { x: sign * 26, y: 280, z: -44, len: 65, age: 0 },
     })
     frame(p, 16, 6)
     assert.ok(sign * p.vx > 2)
-    const yaw = followYaw(p, 0, 16, null, dt)
-    assert.ok(sign * yaw > 0)
-    const trailing = { ...p, vx: 0, rope: { ...p.rope, z: p.z + 26 } }
-    assert.equal(followYaw(trailing, 0, 16, null, dt), 0)
+    const tangent = p.vy
     frame(p, 0)
-    assert.ok(!p.rope && p.vy > 0 && sign * p.vx > 0)
+    assert.ok(!p.rope && p.vy < tangent && sign * p.vx > 0)
   }
 })
-test('one-button assisted travel clears the first roof and links fresh anchors', () => {
+test('a held swing stays on one point and a released cut cannot cast again by itself', () => {
   const p = roam()
-  let yaw = 0
-  for (let f = 0; f < 135; f++) {
-    yaw = followYaw(p, yaw, 16, null, dt)
-    frame(p, 16, 1, yaw)
-    if (f < 37) assert.ok(!p.wall)
+  frame(p, 16)
+  const point = ({ x, y, z }) => [x, y, z]
+  const first = point(p.rope)
+  for (let i = 0; i < 136; i++) {
+    frame(p, 16, 1, i / 18)
+    if (p.rope) assert.deepEqual(point(p.rope), first)
+    assert.equal(p.casts, 1)
   }
-  assert.ok(p.casts >= 3 && start.z - p.z > 100)
 })
 test('running into a wall stays grounded, holding climb ascends, releasing drops, continuing mantles', () => {
   const p = roam()

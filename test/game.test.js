@@ -108,7 +108,9 @@ for (let k = 0; k < 4; k++) {
       for (let i = 0; i < 900; i++) {
         const old = a.y
         integrate(a, {
-          mask: a.wall ? buttons.W | buttons.Climb : buttons.W | buttons.Space,
+          mask: a.wall
+            ? buttons.W | buttons.Climb
+            : buttons.W | (k === 3 || i % 42 < 33 ? buttons.Space : 0),
           yaw: 0,
         })
         assert.ok(a.y >= floor(a.x, a.z))

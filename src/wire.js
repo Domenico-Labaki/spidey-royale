@@ -1,8 +1,34 @@
-import { dist } from './sim.js'
-// Version 3 keeps predicted movement in sync with the new server physics.
-export const protocol = 3
+import { dist, integrate } from './sim.js'
+import { chains } from './fighters.js'
+const moveNumber = new Map(chains.map(([seq], i) => [seq, i + 1]))
+// Version 4 acknowledges the last input consumed by a snapshot.
+export const protocol = 4
+
+export function movementHistory() {
+  const frames = []
+  let seq = 0
+  return {
+    reset() {
+      frames.length = seq = 0
+    },
+    record(input) {
+      seq = (seq + 1) & 65535
+      const frame = { ...input, seq }
+      frames.push(frame)
+      // Bound replay work on a stalled connection.
+      if (frames.length > 18) frames.shift()
+      return frame
+    },
+    reconcile(player, ack) {
+      while (frames.length && ((ack - frames[0].seq) & 65535) < 32768)
+        frames.shift()
+      if (player.hp && !player.onFerry)
+        for (const frame of frames) integrate(player, frame)
+    },
+  }
+}
 const q = (n, a = 10) => Math.round(n * a)
-export function encode(arena, id, last = new Map()) {
+export function encode(arena, id, last = new Map(), ack = 0) {
   const buf = new ArrayBuffer(1536),
     v = new DataView(buf)
   let n = 0
@@ -15,6 +41,7 @@ export function encode(arena, id, last = new Map()) {
       v.setFloat32(n, x, true)
       n += 4
     }
+  short(ack)
   short(arena.tick)
   short(q(arena.ring.x))
   short(q(arena.ring.z))
@@ -30,9 +57,10 @@ export function encode(arena, id, last = new Map()) {
       (a.trip ? 64 : 0)
     // Actor indexes use five bits. The spare bits carry locomotion and
     // select float X/Z for distant districts outside the decimeter grid.
-    const wide = [a.x, a.z, a.rope?.x, a.rope?.z].some(
-      (x) => Math.abs(x) > 3200,
-    )
+    // A rounded local coordinate can cross a wall and place prediction on the roof.
+    const wide =
+      a.id === id ||
+      [a.x, a.z, a.rope?.x, a.rope?.z].some((x) => Math.abs(x) > 3200)
     const position = wide ? float : (x) => short(q(x))
     const tag =
       a.id | (a.climbing ? 32 : 0) | (a.swimming ? 64 : 0) | (wide ? 128 : 0)
@@ -81,6 +109,10 @@ export function encode(arena, id, last = new Map()) {
     byte(a.hp)
     byte(info)
     byte(flags)
+    // Consecutive moves can have the same action but different poses.
+    // Send the remaining time with the actual move, even on a repeat.
+    if (a.action) byte(q(a.anim, 100))
+    if (a.action || a.id === id) byte(moveNumber.get(a.combo) || 0)
     position(a.x)
     short(q(a.y))
     position(a.z)
@@ -92,7 +124,7 @@ export function encode(arena, id, last = new Map()) {
       short(q(a.rope.y))
       position(a.rope.z)
       short(q(a.rope.len))
-      byte(q(a.rope.age, 30))
+      byte(Math.min(255, q(a.rope.age, 30)))
     }
     if (a.id === id) {
       byte(a.energy)
@@ -104,6 +136,10 @@ export function encode(arena, id, last = new Map()) {
       byte(q(a.stun, 30))
       byte(a.air)
       byte(q(a.inv, 30))
+      short(a.held)
+      byte(q(a.castDelay, 100))
+      byte(q(a.window, 100))
+      byte(q(a.footing, 100))
     }
   }
   return new Uint8Array(buf, 0, n)
@@ -123,6 +159,7 @@ export function decode(buf, arena, id) {
       n += 4
       return v.getFloat32(n - 4, true)
     }
+  const ack = short() & 65535
   arena.tick = short()
   arena.t = arena.tick / 30
   arena.ring = { x: short() / 10, z: short() / 10, r: short() / 10 }
@@ -143,8 +180,9 @@ export function decode(buf, arena, id) {
     a.ground = !!(f & 1)
     a.wall = !!(f & 2)
     a.hit = f & 8 ? 0.14 : 0
-    if (a.action !== f >> 4) a.anim = f >> 4 === 7 ? 0.62 : f >> 4 ? 0.33 : 0
     a.action = f >> 4
+    a.anim = a.action ? byte() / 100 : 0
+    a.combo = a.action || a.id === id ? (chains[byte() - 1]?.[0] ?? '') : ''
     a.x = position()
     a.y = short() / 10
     a.z = position()
@@ -172,11 +210,17 @@ export function decode(buf, arena, id) {
       a.stun = byte() / 30
       a.air = byte()
       a.inv = byte() / 30
+      a.held = short() & 65535
+      a.castDelay = byte() / 100
+      a.window = byte() / 100
+      a.footing = byte() / 100
     }
   }
+  return ack
 }
-export function controls({ mask, tap, yaw }) {
-  const out = new DataView(new ArrayBuffer(6))
+export function controls({ mask, tap, yaw, seq = 0 }) {
+  const out = new DataView(new ArrayBuffer(8))
+  out.setUint16(6, seq, true)
   out.setUint16(0, mask, true)
   out.setUint16(2, tap || 0, true)
   out.setInt16(

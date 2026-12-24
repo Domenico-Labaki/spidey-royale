@@ -8,7 +8,7 @@ export const heroes = [
     desc: 'Chain lunges through nearby rivals and recharge on contact.',
     speed: 1.1,
     power: 1,
-    hp: 120,
+    hp: 186,
     names: [
       'Live wire',
       'Switchback',
@@ -32,6 +32,19 @@ export const heroes = [
       'Arc reactor',
       'Reverse current',
       'Freefall',
+      'Circuit breaker',
+      'Flywheel',
+      'Axe drop',
+      'Skyhook',
+      'Hard turn',
+      'Double impact',
+      'Backdraft',
+      'Cross tension',
+      'Cyclone crash',
+      'Return current',
+      'Overhead rail',
+      'Quick draw',
+      'Wire cutters',
     ],
   },
   {
@@ -43,7 +56,7 @@ export const heroes = [
     desc: 'Phase past your target, evade damage and strike from behind.',
     speed: 1.26,
     power: 0.92,
-    hp: 108,
+    hp: 168,
     names: [
       'Foil',
       'Split veil',
@@ -67,6 +80,19 @@ export const heroes = [
       'Mirage',
       'Backstab',
       'Silent landing',
+      'Sleight of hand',
+      'Cat’s cradle',
+      'Quiet fall',
+      'Velvet trap',
+      'Blind corner',
+      'Nine lives',
+      'Blindside',
+      'Crossed claws',
+      'Diamond dive',
+      'Second swipe',
+      'Midnight arc',
+      'Quick scratch',
+      'Silver shears',
     ],
   },
   {
@@ -78,7 +104,7 @@ export const heroes = [
     desc: 'Drag enemies into a shockwave and recover health per hit.',
     speed: 0.9,
     power: 1.18,
-    hp: 145,
+    hp: 225,
     names: [
       'Clinch',
       'Rip current',
@@ -102,6 +128,19 @@ export const heroes = [
       'Breaker jaw',
       'Vortex',
       'Undercurrent',
+      'Snare',
+      'Serrated heel',
+      'Fang splitter',
+      'Undertow snare',
+      'Crushing elbow',
+      'Ruin',
+      'Recoil',
+      'Constriction',
+      'Deep spiral',
+      'Revenge',
+      'Bone wheel',
+      'Sting',
+      'Crushing jaws',
     ],
   },
   {
@@ -113,7 +152,7 @@ export const heroes = [
     desc: 'Bomb a cluster of enemies from up to 42 m away. Hold swing to pilot the glider.',
     speed: 1.04,
     power: 0.97,
-    hp: 116,
+    hp: 180,
     names: [
       'Razor edge',
       'Claw pass',
@@ -137,6 +176,19 @@ export const heroes = [
       'Shock ignition',
       'Tailspin',
       'Impact crater',
+      'Blast trap',
+      'Rotor kick',
+      'Green comet',
+      'Cloudburst',
+      'Hard bank',
+      'Crash landing',
+      'Wake strike',
+      'Twin charges',
+      'Spiral dive',
+      'Reverse thrust',
+      'Propeller',
+      'Ignition jab',
+      'Twin blades',
     ],
   },
 ]
@@ -164,6 +216,19 @@ export const chains = [
   ['CZZ', 22, 8, 22, 23, 2, 'Drive through with a cross'],
   ['XC', 13, 10, -10, 30, 6, 'Recall an airborne target'],
   ['XCX', 26, -36, 10, 24, 5, 'Reverse the recall into a slam'],
+  ['ZZXC', 10, 10, -8, 32, 6, 'Catch the rising target with a line'],
+  ['ZZXCZ', 15, 12, 4, 23, 3, 'Spin into a rising heel strike'],
+  ['ZZXCZX', 29, -39, 12, 25, 5, 'Drop an axe kick from above'],
+  ['XZZC', 11, 7, -9, 34, 6, 'Reel a suspended rival overhead'],
+  ['XZZCZ', 17, 8, 4, 23, 2, 'Pivot into a turning elbow'],
+  ['XZZCZX', 30, -41, 15, 26, 5, 'Slam down with both boots'],
+  ['CZXZ', 14, 10, 5, 23, 1, 'Follow the spin with a backfist'],
+  ['CZXZC', 12, 9, -11, 34, 6, 'Snare with both hands'],
+  ['CZXZCX', 28, -38, 14, 25, 5, 'Twist into a diving slam'],
+  ['ZCXZZ', 15, 11, 6, 24, 2, 'Catch the knockback with a reverse punch'],
+  ['ZCXZZX', 27, 16, 28, 24, 3, 'Send them flying with a roundhouse'],
+  ['XCZ', 13, 9, 4, 24, 1, 'Step through the recall with a jab'],
+  ['XCZZ', 23, 9, 26, 24, 3, 'Scissor kick out of the recall'],
 ]
 export function move(chain, key) {
   const s = chain + key
@@ -217,6 +282,9 @@ const styles = [
   {
     ZC: [6, 15, 42, 'Plant a bomb after a jab'],
     XC: [10, 14, 42, 'Detonate an airborne bomb'],
+    ZZXC: [9, 12, 42, 'Tag a launched target with a charge'],
+    XZZC: [7, 14, 42, 'Burst a bomb above a suspended rival'],
+    CZXZC: [9, 15, 42, 'Throw twin charges on the turn'],
     ZCX: [23, 4, 39, 'Boost into a launcher'],
     XCX: [-36, 9, 38, 'Dive through the blast'],
     CZZ: [8, 22, 23, 'Cross after the pursuit'],
@@ -236,4 +304,11 @@ export function fighterMove(k, chain, key) {
   const spec = styles[k]?.[row[0]]
   if (!spec) return row
   return [row[0], row[1], spec[0], spec[1], spec[2], row[5], spec[3]]
+}
+
+export const comboWindow = 1.06
+export function actionDuration(action, combo) {
+  if (action === 7) return 0.62
+  if (action === 8) return 0.32
+  return combo?.length === 6 ? 0.5 : action === 5 ? 0.41 : 0.33
 }

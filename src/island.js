@@ -250,6 +250,7 @@ export function clear(a, b, offset = 1.6) {
   return true
 }
 export function chooseAnchor(p, yaw, steer = 0) {
+  const falling = !p.ground && p.vy < -0.5
   const dx = Math.sin(yaw + steer * 0.35),
     dz = -Math.cos(yaw + steer * 0.35)
   let cost = 1e9,
@@ -263,10 +264,16 @@ export function chooseAnchor(p, yaw, steer = 0) {
           z = a.z - p.z,
           h = a.y - p.y,
           f = x * dx + z * dz
-        if (h < 6 || f < 4 || f > 95) continue
+        // Keep the forward cone as the first choice. During a dive a
+        // visible side or overhead anchor is preferable to a missed catch.
+        if (h < (falling ? 1.5 : 6) || f < (falling ? -18 : 4) || f > 95)
+          continue
         const side = Math.abs(dx * z - dz * x)
         const score =
-          side * 1.3 + Math.abs(f - 39) * 0.66 + Math.abs(h - 34) * 0.5
+          side * 1.3 +
+          Math.abs(f - 39) * 0.66 +
+          Math.abs(h - 34) * 0.5 +
+          (f < 4 || h < 6 ? 175 : 0)
         if (score < cost && Math.hypot(x, h, z) < 135 && clear(p, a)) {
           best = a
           cost = score

@@ -2,40 +2,43 @@ import { test } from 'node:test'
 import assert from 'node:assert/strict'
 import { Arena, dt, integrate } from '../src/sim.js'
 import { buttons, heroes } from '../src/fighters.js'
-import { followYaw, keyboard } from '../src/controls.js'
+import { cameraKeys, keyboard } from '../src/controls.js'
 import { start, floor } from '../src/island.js'
 
 const solo = (k = 0) => new Arena([{ name: 'Rider', k }], 'roam').actors[0]
 const flight = buttons.Space | buttons.W
 const climb = buttons.Climb | buttons.W
 
-test('turn keys steer movement and camera equally for both direction sets', () => {
-  const step = (code, held) => {
-    const p = solo(),
-      key = keyboard()
-    key.down(code)
-    const mask = key.mask() | held
-    const target = { x: p.x - 2, z: p.z + 1, hp: 100 }
-    let yaw = 0
-    for (let i = 0; i < 9; i++) {
-      yaw = followYaw(p, yaw, mask, target, dt)
-      integrate(p, { yaw, mask })
-    }
-    return [yaw, p.x, p.z]
+test('the camera can orbit a stationary fighter, then WASD strafes without turning it', () => {
+  const look = cameraKeys(),
+    keys = keyboard(),
+    a = solo()
+  look.down('ArrowRight')
+  look.down('ArrowUp')
+  let yaw = 0,
+    pitch = 0
+  for (let i = 0; i < 12; i++) {
+    const step = look.step(dt)
+    yaw += step.yaw
+    pitch += step.pitch
+    integrate(a, { yaw, mask: keys.mask() })
   }
-  for (const held of [0, buttons.W, buttons.S, buttons.Space]) {
-    for (const [letter, arrow, direction] of [
-      ['KeyD', 'ArrowRight', 1],
-      ['KeyA', 'ArrowLeft', -1],
-    ]) {
-      const movement = step(letter, held)
-      assert.deepEqual(movement, step(arrow, held))
-      assert.ok(
-        direction * movement[0] > 0.3 &&
-          direction * (movement[1] - start.x) > 0,
-      )
-    }
+  assert.ok(yaw > 0.5 && pitch < 0)
+  assert.equal(a.x, start.x)
+  assert.equal(a.z, start.z)
+  assert.equal(a.yaw, 0)
+  look.up('ArrowRight')
+  look.up('ArrowUp')
+  keys.down('KeyD')
+  for (let i = 0; i < 9; i++) {
+    assert.equal(look.step(dt), null)
+    integrate(a, { yaw, mask: keys.mask() })
   }
+  assert.ok(a.x > start.x && a.z > start.z)
+  look.down('ArrowDown')
+  look.up('ArrowDown')
+  assert.ok(look.step(dt).pitch > 0)
+  assert.equal(look.step(dt), null)
 })
 
 test('standing still to jump gives a vertical leap and natural gravity takes over above the skyline', () => {
@@ -61,13 +64,13 @@ test('running, swinging and gliding respect lower speed limits without losing th
     for (let i = 0; i < 11; i++) integrate(a, { mask: buttons.W, yaw: 0 })
     assert.ok(-a.vz > 8 && -a.vz < 13)
     const b = solo(k)
-    for (let i = 0; i < 100; i++) {
+    for (let i = 0; i < 55; i++) {
       integrate(b, { mask: flight, yaw: 0 })
-      assert.ok(Math.hypot(b.vx, b.vz) <= 36.001)
+      assert.ok(Math.hypot(b.vx, b.vz) <= (k === 3 ? 19.001 : 23.001))
       assert.ok(!b.wall && !b.climbing)
     }
-    assert.ok(start.z - b.z > 85 && b.y > start.h)
-    assert.ok(k === 3 ? b.gliding : b.casts >= 3)
+    assert.ok(start.z - b.z > 26 && b.y > start.h)
+    assert.ok(k === 3 ? b.gliding : b.casts === 1)
   }
 })
 
@@ -77,6 +80,7 @@ test('a wall cuts a swing or glide even with travel held, then permits an explic
     Object.assign(a, {
       z: start.b + 0.8,
       y: 25,
+      held: flight,
       ground: false,
       vy: 10,
       vz: -32,
@@ -172,6 +176,45 @@ test('tapped strikes at multiplayer cadence leave the starter bandit on the roof
       g.step([{ mask: 0, tap: buttons.Use, yaw: 0.45 }])
       assert.equal(bandit.owner, player.id)
       assert.ok(g.events.some((e) => e.type === 'join'))
+    }
+  }
+})
+
+test('aiming the camera alone never steers an idle or cruising fighter in the live arena', () => {
+  for (const [k, mask] of [
+    [0, 0],
+    [0, 16],
+    [3, 16],
+  ]) {
+    const a = new Arena([{ name: 'Pilot', k }], 'roam')
+    const b = new Arena([{ name: 'Pilot', k }], 'roam')
+    for (let i = 0; i < 32; i++) {
+      a.step([{ mask, yaw: i > 10 ? Math.PI / 2 : 0 }])
+      b.step([{ mask, yaw: 0 }])
+    }
+    for (const key of ['x', 'y', 'z', 'yaw'])
+      assert.equal(a.actors[0][key], b.actors[0][key])
+  }
+})
+test('a fresh Space press catches a dive and a rapid re-press can replace an existing rope', () => {
+  for (const k of [0, 1, 2]) {
+    for (const dive of [0, 6, 10, 14]) {
+      const a = solo(k)
+      for (let i = 0; i < 23; i++) integrate(a, { mask: flight, yaw: 0 })
+      assert.equal(a.casts, 1)
+      for (let i = 0; i < dive; i++)
+        integrate(a, { mask: buttons.Ctrl, yaw: 0 })
+      if (dive) assert.ok(!a.rope && a.vy < 0)
+      integrate(a, {
+        mask: buttons.Space | buttons.Ctrl,
+        tap: buttons.Space,
+        yaw: 0,
+      })
+      assert.ok(a.rope)
+      assert.equal(a.casts, 2)
+      assert.ok(a.vy > -7)
+      for (let i = 0; i < 20; i++) integrate(a, { mask: buttons.Space, yaw: 0 })
+      assert.equal(a.casts, 2)
     }
   }
 })

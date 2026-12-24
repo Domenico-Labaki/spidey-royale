@@ -1,5 +1,4 @@
-// All keyboard layouts feed the same action bits. Movement has two fixed sets
-// so changing combat keys never changes steering or climb and dive chords.
+// WASD and arrows stay dedicated to movement and camera in all layouts.
 export const classic = {
   strike: 'J',
   launch: 'K',

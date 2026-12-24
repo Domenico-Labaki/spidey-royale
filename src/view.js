@@ -4,6 +4,7 @@ import { city, halo } from './city.js'
 import { rig, fighterScale, henchmanScale } from './rig.js'
 import { floor, clamp, chooseAnchor } from './island.js'
 import { heroes } from './fighters.js'
+import { predictLanding } from './landing.js'
 import { nameplate } from './markers.js'
 import { dist, waterline } from './sim.js'
 const { sin, cos, PI, exp, hypot } = Math
@@ -95,6 +96,52 @@ export function view(canvas, overlay) {
     }),
   )
   scene.add(ring)
+  // A depth-tested decal stays on the actual roof, even when the camera
+  // rotates behind a different building.
+  const ink = document.createElement('canvas')
+  ink.width = ink.height = 256
+  const mark = ink.getContext('2d')
+  mark.translate(128, 128)
+  mark.fillStyle = 'rgba(35,251,228,0.16)'
+  mark.beginPath()
+  mark.arc(0, 0, 99, 0, 2 * PI)
+  mark.fill()
+  for (const [color, line] of [
+    ['#071730', 16],
+    ['#81fff4', 8],
+  ]) {
+    mark.strokeStyle = color
+    mark.lineWidth = line
+    mark.beginPath()
+    for (let i = 0; i < 4; i++) {
+      mark.moveTo(73, 0)
+      mark.lineTo(119, 0)
+      mark.moveTo(99 * Math.cos(0.12), 99 * Math.sin(0.12))
+      mark.arc(0, 0, 99, 0.12, PI / 2 - 0.12)
+      mark.rotate(PI / 2)
+    }
+    mark.moveTo(12, 0)
+    mark.arc(0, 0, 12, 0, PI * 2)
+    mark.stroke()
+  }
+  const map = new T.CanvasTexture(ink)
+  map.colorSpace = T.SRGBColorSpace
+  map.anisotropy = Math.min(4, gpu.capabilities.getMaxAnisotropy())
+  const landing = new T.Mesh(
+    new T.PlaneGeometry(2, 2),
+    new T.MeshBasicMaterial({
+      map,
+      transparent: true,
+      depthWrite: false,
+      polygonOffset: true,
+      polygonOffsetFactor: -1,
+      polygonOffsetUnits: -1,
+    }),
+  )
+  landing.rotation.x = -PI / 2
+  scene.add(landing)
+  let nextPrediction = 0
+
   function resize() {
     w = innerWidth
     h = innerHeight
@@ -117,7 +164,7 @@ export function view(canvas, overlay) {
     }
     age += dt
     camReady = false
-    ring.visible = false
+    ring.visible = landing.visible = false
     missions.hide()
     for (const m of models) m.group.visible = m.root.visible = false
     camera.fov = 56
@@ -209,9 +256,6 @@ export function view(canvas, overlay) {
     look = new V(),
     ideal = new V()
   let pullback = 0,
-    roll = 0,
-    tilt = 0,
-    lead = 0,
     rise = 0,
     extension = 1
   function project(x, y, z) {
@@ -219,7 +263,7 @@ export function view(canvas, overlay) {
     if (tmp.z > 1 || tmp.z < 0) return null
     return [((tmp.x + 1) * w) / 2, ((1 - tmp.y) * h) / 2]
   }
-  function game(g, id, yaw, pitch, t, dt, manual = false, target = null) {
+  function game(g, id, yaw, pitch, t, dt, target = null) {
     if (g !== session) init(g, id)
     const me = g.actors[id],
       focus = me.hp ? me : g.actors.find((a) => !a.hench && a.hp) || me
@@ -246,9 +290,7 @@ export function view(canvas, overlay) {
       )
       const p = m.p
       m.root.position.copy(p)
-      const facing =
-          a === focus && !a.action && !a.climbing && !a.swimming ? yaw : a.yaw,
-        ry = PI - facing
+      const ry = PI - a.yaw
       m.y +=
         Math.atan2(sin(ry - m.y), cos(ry - m.y)) *
         (camReady ? 1 - exp(-dt * 17) : 1)
@@ -271,43 +313,15 @@ export function view(canvas, overlay) {
     }
     const p = m0.p
     const ease = camReady ? 1 - exp(-dt * 7.4) : 1
-    const rope = focus.rope,
-      glide = focus.gliding
-    const sideways = focus.vx * c + focus.vz * s
-    const anchorSide = rope
-      ? ((rope.x - focus.x) * c + (rope.z - focus.z) * s) /
-        Math.max(12, dist(rope, focus))
-      : 0
-    const lift = rope
-      ? clamp((rope.y - focus.y) / Math.max(12, dist(rope, focus)), 0, 1)
-      : 0
     const motion = reduced.matches ? 0 : 1
-    const airborne =
-      rope || glide || (!focus.ground && !focus.swimming && !focus.climbing)
-    const bias = manual
-      ? 0
-      : focus.climbing
-        ? -0.43
-        : (airborne ? -clamp(focus.vy * 0.006, -0.23, 0.165) : 0) - lift * 0.19
-    // The camera pivots toward the taut line, looks through the apex, then
-    // eases back onto the velocity vector. Manual look always takes priority.
-    tilt += (bias - tilt) * ease
-    roll +=
-      (clamp(anchorSide * 0.135 + sideways * 0.0024, -0.14, 0.14) * motion -
-        roll) *
-      ease
-    lead +=
-      ((manual ? 0 : clamp(anchorSide * 0.68 + sideways * 0.012, -0.62, 0.62)) -
-        lead) *
-      ease
+    // Dolly back a little to show the approach. No aim changes from
+    // movement, momentum, rope direction or target acquisition.
     rise +=
-      ((focus.swimming ? 0.31 : focus.climbing ? 0.84 : 0.71 + lift * 0.24) -
-        rise) *
-      ease
+      ((focus.swimming ? 0.31 : focus.climbing ? 0.84 : 0.71) - rise) * ease
     pullback += (f - pullback) * (camReady ? 1 - exp(-dt * 5) : 1)
-    const camDist = 2.72 + pullback * (0.58 + motion * 0.72)
-    const down = clamp(pitch + 0.19 + tilt, -1.05, 1.2)
-    look.set(p.x + c * lead, p.y + rise, p.z + s * lead)
+    const camDist = 3.15 + pullback * (0.88 + motion * 0.72)
+    const down = pitch + 0.19
+    look.set(p.x, p.y + rise, p.z)
     ideal.set(-s * cos(down), sin(down), c * cos(down)).multiplyScalar(camDist)
     let reach = 1
     for (let i = 0.06; i <= 1; i += 0.045) {
@@ -336,10 +350,23 @@ export function view(canvas, overlay) {
       look.set((p.x - 269) / 2, (p.y + 39) / 2, (p.z + 1846) / 2)
     }
     camera.lookAt(look)
-    camera.rotateZ(roll)
-    camera.fov = reduced.matches ? 65 : 61 + pullback * 10
+    camera.fov = reduced.matches ? 65 : 63 + pullback * 5
     camera.updateProjectionMatrix()
     camReady = true
+    if (focus.ground || focus.climbing || focus.swimming || focus.wall) {
+      landing.visible = false
+      nextPrediction = 0
+    } else if (t >= nextPrediction) {
+      nextPrediction = t + 1 / 15
+      const point = predictLanding(focus, yaw)
+      landing.visible = !!point
+      if (point) {
+        landing.position.set(point.x, point.y + 0.085, point.z)
+        landing.scale.setScalar(
+          clamp(p.distanceTo(landing.position) * 0.06, 0.88, 2.35),
+        )
+      }
+    }
     ring.visible = g.mode !== 'roam'
     ring.position.set(g.ring.x, 140, g.ring.z)
     ring.scale.set(g.ring.r, 1, g.ring.r)
@@ -380,7 +407,9 @@ export function view(canvas, overlay) {
     const anchor =
       focus.k !== 3 &&
       !focus.climbing &&
-      (focus.rope || chooseAnchor(focus, yaw, steer))
+      (focus.rope ||
+        ((!(focus.held & 16) || focus.castDelay > 0) &&
+          chooseAnchor(focus, yaw, steer)))
     if (anchor) {
       const [x, y] = project(anchor.x, anchor.y, anchor.z) || []
       if (x) {

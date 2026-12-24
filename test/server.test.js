@@ -3,8 +3,14 @@ import assert from 'node:assert/strict'
 import { randomUUID } from 'node:crypto'
 import { EventEmitter } from 'node:events'
 import { createHost } from '../server/host.js'
-import { protocol, controls, encode, decode } from '../src/wire.js'
-import { Arena } from '../src/sim.js'
+import {
+  protocol,
+  controls,
+  encode,
+  decode,
+  movementHistory,
+} from '../src/wire.js'
+import { Arena, integrate } from '../src/sim.js'
 
 // Exercise the real host message handlers without opening ports, waiting for
 // the ring timer or writing leaderboard results to an external database.
@@ -29,6 +35,7 @@ function harness() {
     }
     ws.terminate = () => ws.close(1006)
     host.wss.emit('connection', ws)
+    ws.snapshot = () => messages.findLast((m) => m instanceof Uint8Array)
     ws.last = (type) => messages.findLast((m) => m.type === type)
     ws.input = (obj) =>
       ws.emit('message', Buffer.from(JSON.stringify(obj)), false)
@@ -71,9 +78,14 @@ test('a private room requires two players and accepts only host configuration', 
   const g = h.rooms.get(code).game
   assert.equal(g.actors.filter((a) => !a.hench).length, 2)
   assert.equal(g.actors.filter((a) => a.hench).length, 15)
-  b.binary({ mask: 1, tap: 32, yaw: -1.5 })
+  b.binary({ mask: 1, tap: 32, yaw: -1.5, seq: 40888 })
   h.tick()
   assert.equal(g.actors[1].held, 1)
+  h.tick()
+  h.tick()
+  const replica = new Arena(b.last('start').users)
+  assert.equal(decode(b.snapshot(), replica, 1), 40888)
+  assert.equal(replica.actors[1].held, 1)
   h.advance(800)
   assert.equal(g.actors[1].held, 0)
   b.close()
@@ -152,6 +164,7 @@ test('stationary remote actors clear action flags without waiting for a full key
     b = new Arena(users),
     cache = new Map()
   a.actors[1].action = 7
+  a.actors[1].anim = 0.62
   a.actors[1].gliding = true
   a.tick = 15
   decode(encode(a, 0, cache), b, 0)
@@ -164,7 +177,7 @@ test('stationary remote actors clear action flags without waiting for a full key
   assert.equal(b.actors[1].gliding, false)
 })
 
-test('the server accepts climb and contextual use through the six-byte input frame', () => {
+test('the server accepts climb and contextual use through the eight-byte input frame', () => {
   const h = harness()
   const a = h.player('create', { fill: false })
   const code = a.last('lobby').code
@@ -187,10 +200,79 @@ test('the server accepts climb and contextual use through the six-byte input fra
 
 test('old clients must reload before using the new simulation', () => {
   const h = harness()
-  for (const v of [1, 2, undefined]) {
+  for (const v of [1, 2, 3, undefined]) {
     const ws = h.player('quick', { protocol: v })
     assert.equal(ws.status, 4000)
     assert.match(ws.reason, /Refresh/)
   }
   assert.equal(h.rooms.size, 0)
+})
+
+test('delayed snapshots replay only unacknowledged movement and leave an attached anchor alone', () => {
+  const users = [{ name: 'Tester', k: 0 }]
+  const server = new Arena(users, 'roam'),
+    client = new Arena(users, 'roam')
+  const history = movementHistory()
+  const event = { mask: 16, tap: 16, yaw: 0 }
+  const first = history.record(event)
+  event.tap = 0
+  const next = history.record(event)
+  const a = client.actors[0],
+    p = server.actors[0]
+  history.reconcile(a, decode(encode(server, 0), client, 0))
+  integrate(p, first)
+  integrate(p, next)
+  assert.ok(a.rope && p.rope)
+  assert.ok(Math.abs(a.y - p.y) < 0.1)
+  const snap = encode(server, 0, new Map(), next.seq)
+  history.reconcile(a, decode(snap, client, 0))
+  assert.equal(a.held, 16)
+  assert.equal(a.rope.age, p.rope.age)
+  history.record({ mask: 0, tap: 0, yaw: 0 })
+  history.reconcile(a, decode(snap, client, 0))
+  assert.equal(a.rope, null)
+  assert.equal(a.held, 0)
+})
+
+test('the same action can restart with a different move on a second client', () => {
+  const users = [
+    { name: 'One', k: 0 },
+    { name: 'Two', k: 1 },
+  ]
+  const server = new Arena(users),
+    client = new Arena(users),
+    cache = new Map()
+  const [a, b] = server.actors
+  Object.assign(a, { combo: 'XZZ', window: 0.85, action: 0, held: 32768 })
+  Object.assign(b, {
+    x: a.x + 3,
+    z: a.z,
+    y: a.y,
+    action: 1,
+    anim: 0.11,
+    combo: 'Z',
+  })
+  decode(encode(server, 0, cache), client, 0)
+  assert.equal(client.actors[0].combo, 'XZZ')
+  assert.equal(client.actors[0].window, 0.85)
+  assert.equal(client.actors[0].held, 32768)
+  assert.equal(client.actors[1].anim, 0.11)
+  assert.equal(client.actors[1].combo, 'Z')
+  server.tick = 3
+  Object.assign(b, { anim: 0.31, combo: 'XZ' })
+  decode(encode(server, 0, cache), client, 0)
+  assert.equal(client.actors[1].combo, 'XZ')
+  assert.equal(client.actors[1].anim, 0.31)
+})
+
+test('local snapshot precision keeps a street-level fighter outside a nearby high-rise', () => {
+  const users = [{ name: 'Walker', k: 0 }]
+  const game = new Arena(users, 'roam'),
+    client = new Arena(users, 'roam')
+  Object.assign(game.actors[0], { x: -59.583, z: 64.338, y: 0, ground: true })
+  decode(encode(game, 0), client, 0)
+  const me = client.actors[0]
+  assert.ok(Math.abs(me.z - game.actors[0].z) < 0.0001)
+  integrate(me, { mask: 17, yaw: 0 })
+  assert.ok(me.y < 1)
 })

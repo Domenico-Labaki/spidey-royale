@@ -17,11 +17,12 @@ Open **Controls** from the title screen or the **Esc** menu. Choose **Classic** 
 
 | Action | Classic | M N B | Gamepad |
 | --- | --- | --- | --- |
-| Move, steer the camera and swim | WASD or arrows | WASD or arrows | Left stick |
+| Move and swim | WASD | WASD | Left stick |
+| Look around | Arrow keys or drag | Arrow keys or drag | Right stick |
 | Swing or glide | Hold Space | Hold Space | Hold RT |
 | Jump or air dash | Tap Shift | Tap Shift | A |
-| Climb | Shift + W or Shift + ↑ at a wall | Shift + W or Shift + ↑ at a wall | Hold A into the wall |
-| Dive | Shift + S or Shift + ↓ | Shift + S or Shift + ↓ | LT |
+| Climb | Shift + W at a wall | Shift + W at a wall | Hold A into the wall |
+| Dive | Shift + S | Shift + S | LT |
 | Strike or launch | J or K | M or N | X or Y |
 | Ranged move or signature | Shift + J or Shift + K | Shift + M or Shift + N | LB or D-pad up |
 | Interact, recruit or spend a power | E | B | RB to interact, D-pad down for power |
@@ -30,7 +31,7 @@ Open **Controls** from the title screen or the **Esc** menu. Choose **Classic** 
 | Next objective | T or E on map | T or B on map | D-pad right |
 | Move list or menu | B or Esc | L or Esc | Menu |
 
-Hold Space to catch a roof and build momentum. Release as you rise to gain height. Move into water to swim. Hold Space while swimming for more speed or tap Shift to leap out. Hold strike for assisted attacks. Try **K J J K** in Classic or **N M M N** in M N B to launch, chase and slam. Every fighter has 22 unlocked sequences. The move list updates when you change keys.
+Hold Space to swing from one anchor. Release and press Space again to grab another, even during a dive. Use the down arrow to look at the rooftops and WASD to adjust your approach. The turquoise ring predicts a rooftop landing if you release travel while keeping the same steering. Move into water to swim. Hold Space while swimming for more speed or tap Shift to leap out. Tap once for each strike. Holding the key will never extend a chain. Try **K J J K** in Classic or **N M M N** in M N B to launch, chase and slam. Every fighter has 35 unlocked sequences. Turn the slam into a six-press sequence with **K J J (Shift + J) J K** or **N M M (Shift + M) M N**. Release Shift after the ranged attack. The HUD shows your sequence, follow-ups and remaining time. The move list updates when you change keys.
 
 Human opponents have a red PLAYER tag and a white ring on the map. Bots have a BOT tag and a hollow marker. Small dots show neutral bandits in gold, your crew in teal and enemy guards in orange.
 

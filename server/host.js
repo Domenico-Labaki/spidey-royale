@@ -136,7 +136,8 @@ export function createHost({
       }
       if (++count > 60) return stop('Too many messages')
       if (binary) {
-        if (!c || !r.game || buf.length !== 6) return
+        if (!c || !r.game || buf.length !== 8) return
+        c.seq = buf.readUInt16LE(6)
         c.input.mask = buf.readUInt16LE(0)
         c.input.tap |= buf.readUInt16LE(2)
         c.input.yaw = Math.max(
@@ -272,7 +273,8 @@ export function createHost({
       if (g.jobs.version !== version) broadcast(r, jobState(g))
       for (const c of r.clients) {
         c.input.tap = 0
-        if (g.tick % 3 === 0 || g.done) send(c.ws, encode(g, c.id, c.prev))
+        if (g.tick % 3 === 0 || g.done)
+          send(c.ws, encode(g, c.id, c.prev, c.seq))
         const events = g.events.filter(
           (e) =>
             e.type === 'flare' ||

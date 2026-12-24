@@ -1,6 +1,7 @@
 // Run against a production preview in an isolated, temporary browser profile.
 import { chromium } from 'playwright'
 import { preview } from 'vite'
+import { chains } from '../src/fighters.js'
 import assert from 'node:assert/strict'
 
 const server = await preview({
@@ -44,6 +45,7 @@ try {
   }
   await open()
   await page.click('[data-go=help]')
+  assert.match(await page.innerText('#content'), /Turn and tilt the camera/)
   await page.click('[data-preset=mnb]')
   await page.click('[data-bind=use]')
   await press('w')
@@ -57,7 +59,7 @@ try {
   for (const key of ['m', 'n', 'b']) await press(key)
   assert.equal(await page.locator('dialog').isVisible(), false)
   await press('l')
-  assert.equal(await page.locator('#content .row').count(), 22)
+  assert.equal(await page.locator('#content .row').count(), chains.length)
   assert.match(await page.innerText('#content'), /Shift \+ M/i)
   await press('l')
   await travel()

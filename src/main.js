@@ -3,12 +3,18 @@ import '@fontsource/barlow-condensed/latin-800.css'
 import '@fontsource/anton/latin-400.css'
 import './style.css'
 import { view } from './view.js'
-import { heroes, chains, buttons, moveDescription } from './fighters.js'
+import {
+  heroes,
+  chains,
+  buttons,
+  moveDescription,
+  comboWindow,
+} from './fighters.js'
 import { Arena, interaction, integrate, dist } from './sim.js'
 import { actions, presets, savedLayout, rebind } from './layout.js'
-import { keyboard, moveKeys, followYaw } from './controls.js'
+import { keyboard, moveKeys, cameraKeys } from './controls.js'
 import { syncJobs, powers, marks, tracked, jobKinds } from './discovery.js'
-import { controls, decode, protocol } from './wire.js'
+import { controls, decode, protocol, movementHistory } from './wire.js'
 import { stops } from './regions.js'
 import { readyDistrict } from './boroughs.js'
 import { floor, clamp, district, externalLand } from './island.js'
@@ -107,6 +113,8 @@ let padMask = 0,
   previousPad = 0
 let layout = savedLayout(localStorage.srKeyboard),
   keysHeld = keyboard(layout)
+const lookKeys = cameraKeys()
+const prediction = movementHistory()
 let manualUntil = 0,
   targetUntil = 0,
   focusId = -1
@@ -205,6 +213,7 @@ for (const b of document.querySelectorAll('[data-mode]'))
   b.onclick = () => changeMode(b.dataset.mode)
 function resetKeys() {
   input = tap = padMask = 0
+  lookKeys.reset()
   keysHeld.reset()
   if ($('stick')) $('stick').firstElementChild.style.transform = ''
   wind()
@@ -252,13 +261,11 @@ function moves(n = hero) {
       h.skill +
       '</h3><p>' +
       h.desc +
-      ' Land hits to charge. Hold ' +
-      sequence('Z', n)[0] +
-      ' for a basic chain or tap the moves below in order.</p>' +
+      ' Land hits to charge. Tap once per strike. Each box below is a separate press.</p>' +
       chains
         .map(
           ([s, d], i) =>
-            '<div class="row"><span>' +
+            '<div class="row moveRow"><span>' +
             keys(s, n) +
             '</span><b>' +
             h.names[i] +
@@ -307,15 +314,22 @@ function help() {
   )
   const { strike: j, launch: k, use: e, map, moves, track } = layout
   const items = [
-    ['WASD or arrows', 'Move, steer and swim. The camera turns with you.'],
-    ['Space', 'Hold to swing or glide. Release as you rise to carry momentum.'],
+    [
+      'WASD',
+      'Move relative to the camera. Ease off to slow down. The turquoise ring predicts where you’ll land if you release Space.',
+    ],
+    ['Arrow keys', 'Turn and tilt the camera. You can also drag the view.'],
+    [
+      'Space',
+      'Hold for one swing or glide. Release and press again to catch a new anchor, even in a dive.',
+    ],
     [
       'Shift',
-      'Tap to jump or dash. Hold with W or ↑ at a wall to climb. Shift with S or ↓ dives.',
+      'Tap to jump or dash. Hold with W at a wall to climb. Shift + S dives.',
     ],
     [
       j + ' / ' + k,
-      `Hold ${j} to chain strikes. Use ${k} to launch, then ${j} ${j} ${k} to slam.`,
+      `Tap ${j} to strike. Tap ${k} to launch, then ${j} ${j} ${k} to slam.`,
     ],
     [
       'Shift + ' + j + ' / ' + k,
@@ -603,6 +617,7 @@ function play(g, i = 0, online = false) {
   chargeReady = false
   radarAt = 0
   lastInput = 0
+  prediction.reset()
   const a = g.actors[id]
   yaw = a.yaw
   pitch = 0.12
@@ -812,7 +827,8 @@ async function connect(type, code) {
         if (!game) return
         const a = game.actors[id],
           before = !!a.rope
-        decode(data, game, id)
+        const ack = decode(data, game, id)
+        prediction.reconcile(a, ack)
         if (!before && a.rope) sound('swing')
         if (!a.hp && watch < 0) spectate()
         else if (watch >= 0 && !watched().hp) cycleFighter()
@@ -951,9 +967,6 @@ function events(list) {
       sound('power')
     }
     if (e.type === 'combo') {
-      const index = chains.findIndex((m) => m[0] === e.label)
-      if (index >= 0)
-        toast(heroes[a.k].names[index] + '  ' + sequence(e.label).join(' · '))
       focusId = e.b
       targetUntil = performance.now() + 980
     }
@@ -1070,6 +1083,11 @@ addEventListener('keydown', (e) => {
   if (modal) return
   if (watch >= 0 && !e.repeat && (e.code === 'Digit1' || e.code === 'Digit2'))
     cycleFighter(e.code === 'Digit1' ? -1 : 1)
+  if (e.code.startsWith('Arrow')) {
+    e.preventDefault()
+    if (!e.repeat) lookKeys.down(e.code)
+    return
+  }
   if (keysHeld.accepts(e.code)) {
     e.preventDefault()
     if (e.repeat) return
@@ -1083,6 +1101,7 @@ addEventListener('keydown', (e) => {
   }
 })
 addEventListener('keyup', (e) => {
+  lookKeys.up(e.code)
   const bit = keysHeld.up(e.code, game?.actors[id]?.climbing)
   if (bit && game && !modal && watch < 0) {
     tap |= bit
@@ -1101,7 +1120,7 @@ world.onpointercancel = world.onpointerup = (e) => {
   if (touch === e.pointerId) touch = null
 }
 world.onpointerdown = (e) => {
-  if (!game || modal || e.pointerType !== 'touch') return
+  if (!game || modal || e.button !== 0) return
   usingPad = false
   touch = e.pointerId
   lookX = e.clientX
@@ -1191,12 +1210,35 @@ $('track').onclick = switchGoal
 $('powerSlot').onpointerdown = () => {
   if (!modal && game && watch < 0) tap |= 8192
 }
+// Show only direct extensions of the current sequence, in the player's
+// actual layout. The bar empties when the current combo expires.
+function comboHud(a) {
+  const panel = $('chain')
+  const index =
+    a.window > 0 && watch < 0 && a.hp
+      ? chains.findIndex(([pattern]) => pattern === a.combo)
+      : -1
+  panel.hidden = index < 0
+  if (panel.hidden) return
+  const next = chains
+    .filter(
+      ([seq]) => seq.length === a.combo.length + 1 && seq.startsWith(a.combo),
+    )
+    .map(([seq]) => sequence(seq.at(-1), a.k)[0])
+  $('technique').textContent = heroes[a.k].names[index]
+  $('entered').textContent = sequence(a.combo, a.k).join('  ·  ')
+  $('followup').textContent = next.length
+    ? 'Next   ' + next.join(' / ')
+    : 'Finisher'
+  panel.style.setProperty('--time', Math.min(1, a.window / comboWindow))
+}
 function hud(now) {
   const a = watched(),
     h = heroes[a.k],
     roaming = game.mode === 'roam',
     r = game.ring
   $('who').textContent = h.name
+  comboHud(a)
   updateTracker()
   const action = interaction(a, game.actors)
   const slot = $('powerSlot'),
@@ -1290,14 +1332,24 @@ function hud(now) {
   else if (a.wall && !a.rope && !a.gliding)
     hint.textContent =
       'Hold ' +
-      promptFor(touch ? 'Jump' : 'Shift + W / ↑', 'A') +
+      promptFor(touch ? 'Jump' : 'Shift + W', 'A') +
       ' against the wall to climb'
   else if (a.swimming)
     hint.textContent =
-      promptFor(touch ? 'Stick' : 'WASD / arrows', 'Left stick') +
+      promptFor(touch ? 'Stick' : 'WASD', 'Left stick') +
       ' to swim   •   ' +
       jump +
       ' to leap'
+  else if (
+    a.k !== 3 &&
+    !a.rope &&
+    !a.castDelay &&
+    a.held & buttons.Space &&
+    !a.lock &&
+    !a.stun
+  )
+    hint.textContent =
+      'Release ' + fly + ' and press again to catch a new anchor'
   else if (a.item)
     hint.textContent =
       promptFor(touch ? 'Tap power' : layout.use, '↓') +
@@ -1314,15 +1366,17 @@ function hud(now) {
     hint.textContent = 'Defeat the guards and reach the locker'
   else if (!roaming && game.t < 7 && !crew)
     hint.textContent =
-      'Hold ' + sequence('Z')[0] + ' to strike   •   ' + act + ' to recruit'
+      'Tap ' + sequence('Z')[0] + ' to strike   •   ' + act + ' to recruit'
   else if (game.t < 13)
     hint.textContent =
       'Hold ' +
       fly +
       (a.k === 3 ? ' to glide' : ' to swing') +
       '   •   ' +
-      promptFor(touch ? 'Stick' : 'A D / ← →', 'Left stick') +
-      ' to steer'
+      promptFor(
+        touch ? 'Drag to look' : 'WASD to move   •   Arrows to look',
+        'Right stick to look',
+      )
   else if (!roaming && game.t < 19)
     hint.textContent =
       sequence('XZZX').join(' ') + '   •   Launch, chase and slam'
@@ -1351,33 +1405,34 @@ function loop(now) {
     let mask = input | padMask | keysHeld.mask(a.climbing)
     if (mask & buttons.Shift) mask |= buttons.Climb
     const target = now < targetUntil ? game.actors[focusId] : null
-    if (now >= manualUntil && !modal) {
-      if (watch >= 0) {
-        const angle = watched().yaw - yaw
-        yaw +=
-          Math.atan2(Math.sin(angle), Math.cos(angle)) * (1 - Math.exp(-dt * 4))
-      } else if (!usingPad && !primary.matches) {
-        yaw = followYaw(a, yaw, mask, target, dt)
-      }
-      if (mask & 31 || target) pitch += (0.12 - pitch) * (1 - Math.exp(-dt * 3))
+    const look = !modal && lookKeys.step(dt)
+    if (look) {
+      manualUntil = now + 1350
+      yaw += look.yaw
+      pitch = clamp(pitch + look.pitch, -0.89, 1)
+    } else if (watch >= 0 && now >= manualUntil && !modal) {
+      const angle = watched().yaw - yaw
+      yaw +=
+        Math.atan2(Math.sin(angle), Math.cos(angle)) * (1 - Math.exp(-dt * 4))
     }
     yaw = Math.atan2(Math.sin(yaw), Math.cos(yaw))
     const controlsNow = { mask, tap, yaw }
-    if (
-      net &&
-      socket?.readyState === 1 &&
-      socket.bufferedAmount < 2400 &&
-      (now - lastInput >= (a.hp ? 48 : 500) || (tap && now - lastInput >= 25))
-    ) {
-      socket.send(controls(controlsNow))
-      tap = 0
-      lastInput = now
-    }
     accum += dt
     while (accum >= 1 / 30) {
       accum -= 1 / 30
       const prev = !!a.rope
       if (net) {
+        // Send and predict on the very same 30 Hz simulation step, including
+        // fast release + re-press pairs captured between rendered frames.
+        if (
+          socket?.readyState === 1 &&
+          socket.bufferedAmount < 2400 &&
+          (a.hp || now - lastInput >= 500)
+        ) {
+          const frame = prediction.record(controlsNow)
+          socket.send(controls(frame))
+          lastInput = now
+        }
         if (a.hp && !a.onFerry) integrate(a, controlsNow)
         for (const other of game.actors)
           if (other !== a) {
@@ -1387,22 +1442,12 @@ function loop(now) {
       } else if (!game.done && a.hp) {
         game.step([controlsNow])
         events(game.events)
-        tap = 0
         if (!a.hp || game.done) endAt = now + 850
       }
-      controlsNow.tap = 0
+      tap = controlsNow.tap = 0
       if (a.rope && !prev) sound('swing')
     }
-    draw.game(
-      game,
-      watch >= 0 ? watch : id,
-      yaw,
-      pitch,
-      now / 1000,
-      dt,
-      now < manualUntil,
-      target,
-    )
+    draw.game(game, watch >= 0 ? watch : id, yaw, pitch, now / 1000, dt, target)
     if (now >= radarAt) {
       hud(now)
       radarAt = now + 65

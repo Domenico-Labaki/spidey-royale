@@ -1,4 +1,6 @@
 import * as T from 'three'
+import { technique, limbs } from './choreography.js'
+import { actionDuration } from './fighters.js'
 import { clamp } from './island.js'
 const { sin, cos, PI, exp, hypot, max, min } = Math
 const mix = (a, b, f) => a + (b - a) * f
@@ -115,11 +117,11 @@ export function traversal(k, body, bones, sides, baseHeight) {
     const ride = k === 3 && (air || p.gliding) && !wet && !climbing
     const down = k === 4 && p.hp === 0 && p.downBy >= 0
     const a = p.action || 0,
-      phase = clamp(
-        1 - (p.anim || 0) / (a === 7 ? 0.62 : a === 8 ? 0.32 : 0.33),
-        0,
-        1,
-      )
+      phase = clamp(1 - (p.anim || 0) / actionDuration(a, p.combo), 0, 1)
+    const move =
+      a && a < 7 && !wet && !climbing && !down
+        ? technique(p.combo, k, phase, air)
+        : null
     const beat =
       smooth(clamp(phase / 0.162, 0, 1)) *
       smooth(clamp((1 - phase) / 0.575, 0, 1))
@@ -259,7 +261,17 @@ export function traversal(k, body, bones, sides, baseHeight) {
         0,
       )
     }
-    if (a && !wet && !climbing) {
+    if (move) {
+      pelvis.position.y -= move.sink
+      pelvis.rotation.x = mix(pelvis.rotation.x, 0, move.weight) + move.spinX
+      pelvis.rotation.y += move.hip + move.spinY
+      pelvis.rotation.z += move.roll + move.spinZ
+      chest.rotation.y += move.yaw * 0.6
+      shoulders.rotation.y += move.yaw * 0.4
+      waist.rotation.x += move.lean
+      neck.rotation.y -= 0.49 * move.yaw
+      neck.rotation.x -= 0.35 * move.lean
+    } else if (a && !wet && !climbing) {
       if (a === 3) pelvis.rotation.y += 2 * PI * smooth(phase)
       if (a === 8) {
         if (k === 2) waist.rotation.x += 0.68 * attack
@@ -344,7 +356,17 @@ export function traversal(k, body, bones, sides, baseHeight) {
         knee = mix(0.97 - 0.41 * kick, 0.225 + 0.174 * cos(swim * 3) * s, scull)
         stance = s * mix(0.41, 0.09, scull)
       }
-      if (a && !wet && !climbing) {
+      if (move) {
+        const pose = limbs(move, s, air, k)
+        const weight = move.weight
+        ax = mix(ax, pose.arm, weight)
+        az = mix(az, pose.spread, weight)
+        twist = mix(twist, pose.twist, weight)
+        bend = mix(bend, pose.elbow, weight)
+        lx = mix(lx, pose.thigh, weight)
+        knee = mix(knee, pose.knee, weight)
+        stance = mix(stance, pose.outward, weight)
+      } else if (a && !wet && !climbing) {
         const lead = left === (a !== 2)
         if (a === 1 || a === 2 || a === 6) {
           const hook =

@@ -21,34 +21,26 @@ test('MNB strike, launch and use share modifiers and never open map or moves', (
   assert.equal(k.accepts('KeyG'), false)
   assert.equal(k.accepts('KeyL'), false)
 })
-test('both direction sets steer, climb and dive identically, including simultaneous aliases', () => {
-  const k = keyboard()
-  for (const [letter, arrow] of [
-    ['W', 'Up'],
-    ['S', 'Down'],
-    ['A', 'Left'],
-    ['D', 'Right'],
-  ]) {
-    k.down('Key' + letter)
-    k.down('Arrow' + arrow)
-    k.up('Key' + letter)
-    assert.equal(k.mask(), buttons[letter])
-    k.up('Arrow' + arrow)
-    assert.equal(k.mask(), 0)
-  }
-  k.down('ArrowUp')
-  k.down('ShiftLeft')
-  assert.equal(k.mask(), buttons.W | buttons.Climb)
-  k.mask(true)
-  k.up('ArrowUp')
-  assert.equal(k.up('ShiftLeft'), 0)
-  for (const order of [
-    ['ArrowDown', 'ShiftLeft'],
-    ['ShiftRight', 'ArrowDown'],
-  ]) {
-    for (const code of order) k.down(code)
-    assert.equal(k.mask(), buttons.Ctrl)
-    for (const code of order) assert.equal(k.up(code), 0)
+test('arrows are reserved for look in both layouts, including climb and dive chords', () => {
+  for (const layout of [classic, mnb]) {
+    const k = keyboard(layout)
+    for (const code of ['ArrowUp', 'ArrowDown', 'ArrowLeft', 'ArrowRight']) {
+      assert.equal(k.accepts(code), false)
+    }
+    k.down('KeyW')
+    k.down('ShiftLeft')
+    assert.equal(k.mask(), buttons.W | buttons.Climb)
+    k.mask(true)
+    k.up('KeyW')
+    assert.equal(k.up('ShiftLeft'), 0)
+    for (const order of [
+      ['KeyS', 'ShiftLeft'],
+      ['ShiftRight', 'KeyS'],
+    ]) {
+      for (const code of order) k.down(code)
+      assert.equal(k.mask(), buttons.Ctrl)
+      for (const code of order) assert.equal(k.up(code), 0)
+    }
   }
 })
 test('custom layouts swap conflicts, handle aliases and invalid saves, and label every combo correctly', () => {

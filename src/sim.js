@@ -22,12 +22,18 @@ import {
   marks,
   tracked,
 } from './discovery.js'
-import { heroes, fighterMove, buttons } from './fighters.js'
+import {
+  heroes,
+  fighterMove,
+  buttons,
+  actionDuration,
+  comboWindow,
+} from './fighters.js'
 const { sin, cos, hypot, min, max, atan2, round } = Math
 export const dt = 1 / 30,
   DURATION = 230
 const gravity = 46,
-  topSpeed = 36,
+  topSpeed = 23,
   radius = 0.22,
   supportRadius = 0.21
 export const dist = (p, q) => hypot(p.x - q.x, p.y - q.y, p.z - q.z)
@@ -115,6 +121,7 @@ export function actor(id, name, k, b, bot = false, hench = false) {
     brain: 0,
     target: -1,
     castDelay: 0,
+    footing: 0,
   }
 }
 const rivals = [
@@ -237,7 +244,7 @@ export class Arena {
       this.event('ko', credit, q)
     }
   }
-  strike(p, key, repeat = false) {
+  strike(p, key) {
     const special = key === 'Q',
       fire = p.flame && key === 'C',
       bomb = fire || (p.k === 3 && (special || key === 'C')),
@@ -273,9 +280,6 @@ export class Arena {
         dist(p, q) < (bomb ? 42 : range) &&
         clear(p, { ...q, y: q.y + 0.55 }, 0.75),
     )
-    // One initial swing is enough on a miss. A held key can pick up an
-    // opponent entering reach later without tying up movement in the meantime.
-    if (repeat && !targets.length) return
     // Keep a launched or phased-through opponent in the string even
     // when a nearer fighter briefly crosses our path.
     const cost = (q) =>
@@ -285,7 +289,7 @@ export class Arena {
       (p.window && q.id === p.focus ? 0.23 : 1)
     targets.sort((a, b) => cost(a) - cost(b))
     p.action = type
-    p.anim = type === 7 ? 0.62 : 0.33
+    p.anim = actionDuration(type, seq)
     p.lock = p.hench
       ? 1.14
       : p.bot
@@ -296,7 +300,7 @@ export class Arena {
             ? 0.38
             : 0.215
     p.combo = seq
-    p.window = 1.06
+    p.window = comboWindow
     if (special) {
       p.energy = 0
       p.inv = p.k === 1 ? 1.45 : 0.54
@@ -561,14 +565,13 @@ export class Arena {
       if (!p.hp || !orders[p.id]) continue
       const input = orders[p.id]
       const tap = (input.mask & ~p.held) | (input.tap || 0)
-      // Buffer an early button through recovery or short hit stun. Holding
-      // strike only repeats between actions, never replaces an explicit input.
+      // Queue only a fresh press through recovery or a short stun.
+      // Keeping a button down never produces another attack.
       if (!p.trip && tap & 1472 && (!(tap & buttons.Q) || p.energy >= 100)) {
         p.buffer = tap & 1472
         p.delay = 0.36
       }
       if (!p.stun && !p.trip) {
-        if (!p.lock || !p.action) p.yaw = input.yaw
         if (tap & 512 && !p.hench) {
           const outbound = dist(p, battery) < 12
           if (outbound || dist(p, liberty) < 12 || dist(p, torch) < 8) {
@@ -591,9 +594,8 @@ export class Arena {
             }
           }
         }
-        if (!p.bot && !p.trip && !p.lock && !p.buffer && input.mask & 64)
-          this.strike(p, 'Z', true)
         if (!p.trip && p.buffer && p.delay > 0 && !p.lock) {
+          p.yaw = input.yaw
           this.strike(
             p,
             p.buffer & 1024
@@ -641,6 +643,7 @@ function dodge(p, input) {
   p.vx = sin(heading) * 23
   p.vz = -cos(heading) * 23
   p.vy = p.ground ? 0 : min(3, p.vy)
+  p.yaw = yaw
   p.action = 8
   p.anim = 0.32
   p.rope = null
@@ -693,7 +696,9 @@ export function integrate(p, input) {
   }
   const mask = p.stun ? 0 : input.mask,
     tap = p.stun ? 0 : (mask & ~p.held) | (input.tap || 0)
-  p.held = mask
+  const pressedSpace =
+    ((input.mask & ~p.held) | (input.tap || 0)) & buttons.Space
+  p.held = input.mask
   for (const k of [
     'inv',
     'lock',
@@ -704,6 +709,7 @@ export function integrate(p, input) {
     'delay',
     'hit',
     'castDelay',
+    'footing',
   ])
     p[k] = max(0, p[k] - dt)
   if (!p.window) {
@@ -724,14 +730,26 @@ export function integrate(p, input) {
   const speed = heroes[p.k].speed * (p.hench ? 0.72 : rush)
   const wasClimbing = p.climbing,
     wasFlying = !!p.rope || p.gliding
-  const wantsClimb = !!(mask & buttons.Climb) && gas > 0 && !p.lock && !p.stun
-  // Check before takeoff as well as on impact. A held travel key at a wall
-  // must not keep launching us upward after a line has been cut.
+  const wantsClimb =
+    !!(mask & buttons.Climb) &&
+    !(mask & buttons.Space) &&
+    gas > 0 &&
+    !p.lock &&
+    !p.stun
+  // A press can wait briefly for the first reachable anchor during a dive
+  // or attack recovery. Once it connects, only a new press can cast again.
+  if (pressedSpace) {
+    p.castDelay = 0.55
+    p.rope = null
+  }
+  if (!(input.mask & buttons.Space) || wantsClimb) p.castDelay = 0
   const travel = !!(mask & buttons.Space) && !wantsClimb && !p.stun && !p.lock
+  // Check for walls before takeoff so holding travel never scales a facade.
   const blocked =
     travel &&
     !wasFlying &&
     floor(p.x + s * 0.68, p.z - c * 0.68, radius) > max(0, p.y) + 0.08
+  if (blocked) p.castDelay = 0
   if (wasClimbing && !wantsClimb && !p.action && !p.stun) p.vy = min(p.vy, 1.5)
   if (p.ground || p.wall || p.swimming) p.air = 1
   if (tap & 32 && p.air && !p.lock && !(wantsClimb && p.wall)) {
@@ -751,34 +769,38 @@ export function integrate(p, input) {
   if (tap & 2048 && !p.cd && !p.lock) dodge(p, input)
   p.gliding = p.k === 3 && travel && !blocked
   if (p.gliding) {
-    const climbRate = mask & 4096 ? -12 : p.y > 145 ? -3 : 10
+    const climbRate = mask & 4096 ? -10 : p.y > 145 ? -3 : 6
     p.vy =
       p.ground || p.swimming
         ? 18
         : p.vy + (climbRate - p.vy) * 0.13 + gravity * dt
-    p.vx += ((s * 26 + dx * 9) * rush - p.vx) * 0.11
-    p.vz += ((-c * 26 + dz * 9) * rush - p.vz) * 0.11
+    const heading = wasFlying && !pressedSpace ? p.yaw : yaw
+    const cruise = gas < 0 ? 4 : gas ? 19 : 14
+    const gx = side || gas > 0 ? dx : sin(heading)
+    const gz = side || gas > 0 ? dz : -cos(heading)
+    p.vx += (gx * cruise * rush - p.vx) * 0.14
+    p.vz += (gz * cruise * rush - p.vz) * 0.14
     p.air = 1
   } else if (travel && !blocked) {
-    if (!p.rope && (!p.castDelay || tap & 16)) {
+    if (!p.rope && p.castDelay > 0) {
       const a = chooseAnchor(p, yaw, side)
       if (a) {
         p.rope = { ...a, len: dist(a, p), age: 0 }
+        p.castDelay = 0
         p.casts++
         p.air = 1
         // Convert dive momentum into forward speed at the bottom of a catch.
-        const launch = 8 + clamp(-p.vy * 0.32, 0, 12)
+        const launch = 7 + clamp(-p.vy * 0.25, 0, 8)
         const dx = a.x - p.x,
           dz = a.z - p.z,
           reach = max(1, hypot(dx, dz))
         p.vy =
           p.ground || p.swimming
-            ? 24
-            : max(-18, p.vy * 0.81) + (launch * (a.y - p.y)) / p.rope.len
+            ? 19
+            : max(-5, p.vy * 0.68) + (launch * (a.y - p.y)) / p.rope.len
         p.vx += (s * 0.38 + (dx / reach) * 0.62) * launch * rush
         p.vz += (-c * 0.38 + (dz / reach) * 0.62) * launch * rush
       } else {
-        p.castDelay = 0.12
         if (p.ground && tap & buttons.Space) {
           p.vy = 16
           p.vx += s * 8
@@ -787,12 +809,8 @@ export function integrate(p, input) {
       }
     }
   } else if (p.rope) {
-    const release = clamp(hypot(p.vx, p.vz) * 0.18, 3, 7)
+    // Release preserves the tangent. Do not force a falling fighter upward.
     p.rope = null
-    p.vy = max(5, p.vy + release)
-    const speed = max(1, hypot(p.vx, p.vz))
-    p.vx += (p.vx / speed) * 3
-    p.vz += (p.vz / speed) * 3
     if (p.k === 0 && !p.bot) p.energy = min(100, p.energy + 2)
   }
   let r = p.rope
@@ -805,32 +823,27 @@ export function integrate(p, input) {
       ay = (r.y - p.y) / len,
       az = (r.z - p.z) / len
     const diving = mask & 4096
-    const pull = 35 + 9 * max(0, 1 - r.age * 2) + max(0, len - r.len) * 28
-    r.len = max(8, min(r.len, len + 0.18) - dt * (diving ? 0 : 4))
-    const drive = (gas < 0 ? -17 : 9 + gas * 5) * rush
-    p.vx += (ax * pull + s * drive + c * side * 29) * dt
-    p.vz += (az * pull - c * drive + s * side * 29) * dt
-    // Tension supports part of the fighter's weight only while attached.
-    // An unassisted dive or released line restores full gravity immediately.
-    p.vy += (ay * pull + (diving ? 0 : gravity * 0.6)) * dt
-    const crossed =
-      (r.x - p.x) * s - (r.z - p.z) * c < -5 ||
-      (p.y > r.y + 1 && hypot(r.x - p.x, r.z - p.z) < 15)
+    const pull = 26 + 7 * max(0, 1 - r.age * 2) + max(0, len - r.len) * 28
+    r.len = max(7, min(r.len, len + 0.18) - dt * (diving ? 0 : 2))
+    const drive = gas < 0 ? 46 : 23
+    p.vx += (ax * pull + dx * drive * rush) * dt
+    p.vz += (az * pull + dz * drive * rush) * dt
+    // A tensioned line supports some weight. During a dive apply full
+    // gravity, except for the short catch that redirects the fall.
+    const catchTime = r.age <= 0.25
+    p.vy += (ay * pull + (diving && !catchTime ? 0 : gravity * 0.59)) * dt
+    if (catchTime && diving) p.vy += (92 - gravity) * dt
     const cut = r.age > 0.15 && round(r.age / dt) % 4 === 0 && !clear(p, r)
-    if (cut || r.age > 2.1 || (r.age > 0.32 && crossed)) {
-      p.rope = null
-      if (crossed && !cut && !diving) p.vy = max(p.vy, 9)
-      p.castDelay = 0.1
-      r = null
-    }
+    if (cut) p.rope = r = null
   } else if (p.swimming && !p.gliding && !p.stun && p.vy <= 0) {
     const pace = (mask & 16 ? 13 : 8) * speed
     p.vx += (dx * pace - p.vx) * 0.24
     p.vz += (dz * pace - p.vz) * 0.24
     if (hypot(p.vx, p.vz) > 0.6 && !p.action) p.yaw = atan2(p.vx, -p.vz)
   } else if (!p.stun && !p.gliding && p.action !== 8) {
-    const force = p.ground ? 10 : !gas && !side ? 0.24 : 1.26,
-      cap = p.ground ? 10 : 16
+    const reversing = dx * p.vx + dz * p.vz < -1
+    const force = p.ground ? 14 : !gas && !side ? 1.38 : reversing ? 6.4 : 3.35,
+      cap = p.ground ? 9.5 : 13.5
     p.vx += (dx * cap * speed - p.vx) * dt * force
     p.vz += (dz * cap * speed - p.vz) * dt * force
   }
@@ -855,6 +868,9 @@ export function integrate(p, input) {
       p.vx -= u * radial
       p.vy -= v * radial
       p.vz -= w * radial
+      const limit = min(1, (topSpeed * rush) / max(1, hypot(p.vx, p.vz)))
+      p.vx *= limit
+      p.vz *= limit
     }
   }
   p.wall = blocked
@@ -944,7 +960,7 @@ export function integrate(p, input) {
     p.vx = p.vz = 0
     p.vy = min(0, p.vy)
     y = p.y + p.vy * dt
-    p.castDelay = 0.18
+    p.castDelay = 0
   }
   if (x < bounds.left || x > bounds.right) {
     x = clamp(x, bounds.left, bounds.right)
@@ -953,6 +969,21 @@ export function integrate(p, input) {
   if (z < bounds.top || z > bounds.bottom) {
     z = clamp(z, bounds.top, bounds.bottom)
     p.vz = 0
+  }
+  // Give the player a short reaction window on a narrow roof. Walking
+  // across it still works, and jumping, dashing or swinging exits instantly.
+  if (
+    p.footing &&
+    !p.action &&
+    !p.stun &&
+    p.vy <= 0 &&
+    !p.rope &&
+    !p.gliding &&
+    floor(x, z, supportRadius) < p.y - 0.3
+  ) {
+    x = p.x
+    z = p.z
+    p.vx = p.vz = 0
   }
   const ground = floor(x, z, supportRadius)
   if (y <= 0 && !ground && !land(x, z)) {
@@ -964,10 +995,21 @@ export function integrate(p, input) {
       y = waterline
     }
   } else if (y <= ground) {
+    if (p.vy < -3 && !p.stun && !p.action) {
+      if (p.vy < -8 && ground > 0) p.footing = 0.34
+      // Plant the feet on landing, especially when the stick is neutral.
+      const brake = min(1, (side || gas ? 9 : 1.2) / max(1, hypot(p.vx, p.vz)))
+      p.vx *= brake
+      p.vz *= brake
+    }
+    p.rope = null
     p.ground = true
     p.vy = 0
     y = ground
   }
+  if (!p.ground || p.action || p.stun) p.footing = 0
+  if (!p.climbing && !p.action && !p.stun && hypot(p.vx, p.vz) > 0.65)
+    p.yaw = atan2(p.vx, -p.vz)
   p.x = x
   p.y = y
   p.z = z

@@ -276,3 +276,50 @@ test('local snapshot precision keeps a street-level fighter outside a nearby hig
   integrate(me, { mask: 17, yaw: 0 })
   assert.ok(me.y < 1)
 })
+
+function privatePair() {
+  const h = harness(),
+    a = h.player('create', { fill: false, k: 0 })
+  const code = a.last('lobby').code
+  h.player('join', { code })
+  a.input({ type: 'launch' })
+  const g = h.rooms.get(code).game
+  return { h, a, g, me: g.actors[0] }
+}
+test('a packet stall stops steering without creating a fresh Space press', () => {
+  const { h, a, me } = privatePair()
+  a.binary({ mask: 17, tap: 17, yaw: 0 })
+  h.tick()
+  const rope = me.rope
+  assert.ok(rope)
+  h.advance(850)
+  assert.equal(me.held, 16)
+  assert.equal(me.rope, rope)
+  a.binary({ mask: 17, tap: 0, yaw: 1 })
+  h.tick()
+  assert.equal(me.rope, rope)
+  assert.equal(me.casts, 1)
+  me.rope = null
+  h.advance(980)
+  a.binary({ mask: 17, tap: 0, yaw: 0 })
+  h.tick()
+  assert.equal(me.rope, null)
+  a.binary({ mask: 17, tap: 16, yaw: 0 })
+  h.tick()
+  assert.equal(me.casts, 2)
+})
+test('a delayed batch preserves separate attack taps without repeating a stale held key', () => {
+  const { h, a, me } = privatePair()
+  const press = { mask: 64, tap: 64, yaw: 0 }
+  for (let n = 0; n < 3; n++) a.binary(press)
+  for (let i = 0; i < 19; i++) h.tick()
+  assert.equal(me.combo, 'ZZZ')
+  const damage = me.damage
+  h.advance(990)
+  for (let i = 0; i < 10; i++) {
+    a.binary({ ...press, tap: 0 })
+    h.tick()
+  }
+  assert.equal(me.damage, damage)
+  assert.equal(me.combo, 'ZZZ')
+})

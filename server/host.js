@@ -2,6 +2,7 @@ import { createServer } from 'node:http'
 import { randomInt } from 'node:crypto'
 import { WebSocketServer } from 'ws'
 import { releaseCrew, Arena } from '../src/sim.js'
+import { buttons } from '../src/fighters.js'
 import { jobState } from '../src/discovery.js'
 import { encode, protocol } from '../src/wire.js'
 import { record, leaders } from './records.js'
@@ -11,6 +12,7 @@ const code = () =>
   Array.from({ length: 5 }, () => alphabet[randomInt(alphabet.length)]).join('')
 const guestId =
   /^[a-f0-9]{8}-[a-f0-9]{4}-4[a-f0-9]{3}-[89ab][a-f0-9]{3}-[a-f0-9]{12}$/i
+const strikes = buttons.Z | buttons.X | buttons.C | buttons.Q
 const lobbyTTL = 300_000
 const minPlayers = 2,
   maxPlayers = 10
@@ -138,8 +140,15 @@ export function createHost({
       if (binary) {
         if (!c || !r.game || buf.length !== 8) return
         c.seq = buf.readUInt16LE(6)
-        c.input.mask = buf.readUInt16LE(0)
-        c.input.tap |= buf.readUInt16LE(2)
+        const mask = buf.readUInt16LE(0)
+        const tap = buf.readUInt16LE(2)
+        // A delayed batch of frames may contain several real presses of
+        // the same key. Keep them ordered instead of merging the bits.
+        const attack = (tap | (mask & ~c.previousMask)) & strikes
+        c.previousMask = mask
+        if (attack && c.queue.length < 3) c.queue.push(attack)
+        c.input.mask = mask & ~strikes
+        c.input.tap |= tap & ~strikes
         c.input.yaw = Math.max(
           -Math.PI,
           Math.min(Math.PI, buf.readInt16LE(4) / 1000),
@@ -222,6 +231,8 @@ export function createHost({
         guest,
         k: [0, 1, 2, 3].includes(m.k) ? m.k : 0,
         input: { mask: 0, tap: 0, yaw: 0 },
+        previousMask: 0,
+        queue: [],
         prev: new Map(),
         last: clock(),
       }
@@ -265,7 +276,16 @@ export function createHost({
       const inputs = []
       for (const c of r.clients) {
         if (time - c.last > 45000) c.ws.terminate()
-        if (time - c.last > 750) c.input.mask = c.input.tap = 0
+        const actor = g.actors[c.id]
+        if (time - c.last > 750) {
+          // Stop stale directional input without inventing a release of the
+          // current swing. A severed line stays spent until a new press.
+          c.input.mask &= actor.k !== 3 && !actor.swimming ? buttons.Space : 0
+          c.input.tap = 0
+          c.queue.length = 0
+        } else if (!actor.buffer && c.queue.length) {
+          c.input.tap |= c.queue.shift()
+        }
         inputs[c.id] = c.input
       }
       const version = g.jobs.version

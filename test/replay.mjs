@@ -36,7 +36,7 @@ const inject = {
     for(let f=0;f<2;f++)draw.game(g,0,yaw,pitch,g.t+f/60,1/60,g.actors[p.focus])
     hud(performance.now())
     return {tick:g.tick,x:p.x,y:p.y,z:p.z,ground:p.ground,rope:!!p.rope,ledge:!!p.ledge,
-     ride:p.gliding,combo:p.combo,contact:p.confirmed,action:p.action,lock:p.lock,targetHP:g.actors[1]?.hp}
+     windup:p.travelTicks, reel:p.retractTicks, queued:p.castQueued, zip:p.zipTicks, yaw:p.yaw, anchor:p.rope?.x, rise:p.vy, ride:p.gliding,combo:p.combo,contact:p.confirmed,action:p.action,lock:p.lock,targetHP:g.actors[1]?.hp}
    }
   }`
     )
@@ -76,8 +76,8 @@ try {
     return t
   }
   for (const [k, release, angle, name] of [
-    [0, 33, -0.31, 'Near'],
-    [0, 43, 0.1, 'Far'],
+    [0, 37, -0.31, 'Near'],
+    [0, 46, 0.1, 'Far'],
     [1, 40, 0.1, 'Cat'],
     [2, 42, 0.1, 'Venom'],
     [3, 45, 0.3, 'Glider'],
@@ -86,17 +86,26 @@ try {
     let t
     for (let tick = 0; tick < release; tick++) {
       t = await step({
-        mask: 1,
+        mask: 17,
         tap: tick === 0 ? 16 : 0,
-        release: tick === 0 ? 16 : 0,
+        release: 0,
         view: angle,
         tilt: 0.15,
       })
+      if (k === 0 && name === 'Near' && tick === 1) {
+        assert.equal(t.rope, false)
+        assert.equal(t.windup, 2)
+        await snap('Cast')
+      }
+      if (k === 0 && name === 'Near' && tick === 4) {
+        assert.ok(t.rope)
+        await snap('Lock')
+      }
       if (tick === 18) await snap(name + '-Arc')
     }
     if (k !== 0) continue
     assert.ok(t.rope)
-    t = await step({ mask: 1, tap: 32, release: 32, angle, tilt: 0.27 })
+    t = await step({ mask: 1, release: 16, angle, tilt: 0.27 })
     await snap(name + '-Launch')
     for (let i = 0; i < 95 && !t.ground && !t.ledge; i++)
       t = await step({ mask: 1, angle, tilt: 0.27 })
@@ -104,6 +113,41 @@ try {
     console.log(name, t)
     await snap(name + '-Touchdown')
     assert.ok(t.ground && !t.ledge && t.y === (name === 'Near' ? 41 : 46))
+  }
+  await start(0)
+  let phase
+  for (let i = 0; i < 14; i++)
+    phase = await step({ mask: 17, tap: i === 0 ? 16 : 0, view: -0.7 })
+  const first = phase.anchor
+  phase = await step({ mask: 1, release: 16, view: -0.7 })
+  assert.ok(!phase.rope && phase.reel === 3)
+  phase = await step({ mask: 17, tap: 16, angle: -1.42, view: -0.7 })
+  assert.ok(phase.queued && !phase.rope)
+  await snap('Retract')
+  for (let i = 0; i < 3; i++)
+    phase = await step({ mask: 17, angle: -1.42, view: -0.7 })
+  assert.ok(phase.windup === 2)
+  await snap('Recast')
+  for (let i = 0; i < 3; i++)
+    phase = await step({ mask: 17, angle: -1.42, view: -0.7 })
+  assert.ok(phase.rope && first !== phase.anchor)
+  await snap('Reattached')
+  for (const air of [false, true]) {
+    await start(0)
+    if (air) {
+      await step({ mask: 32, tap: 32 })
+      for (let i = 0; i < 6; i++) await step({ mask: 32 })
+    }
+    const f = { view: -1.14, tilt: 0 }
+    for (let i = 0; i < 8; i++)
+      phase = await step({
+        ...f,
+        mask: 1,
+        tap: i === 0 ? 48 : 0,
+        release: i === 0 ? 48 : 0,
+      })
+    assert.ok(phase.zip > 0 && !phase.ground)
+    await snap(air ? 'Air-Zip' : 'Ground-Zip')
   }
   for (let k = 0; k < 4; k++) {
     await start(k, (k + 2) % 4)

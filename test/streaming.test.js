@@ -23,9 +23,13 @@ function castAcrossSeam() {
     vy: -9,
   })
   const intent = readControls(
-    controls({ seq: 1, mask: 4096, tap: 16, release: 16, yaw: Math.PI / 2 }),
+    controls({ seq: 1, mask: 4112, tap: 16, release: 0, yaw: Math.PI / 2 }),
   )
   integrate(p, intent)
+  const target = p.pending
+  assert.ok(target && target.x > 512)
+  for (let i = 0; i < 4; i++)
+    integrate(p, { ...intent, tap: 0, yaw: -Math.PI / 2 })
   assert(
     p.rope && p.rope.x > 512,
     'Diving from the west tile must find an east-side roof',
@@ -67,14 +71,14 @@ test('an actual cross-tile dive selects the same anchor cold, warm, in reversed 
   }
 })
 
-test('every occupied traversal point pins collision geometry until release, including pending transfers', async () => {
+test('every occupied traversal point pins collision geometry until release, including pending casts and retractions', async () => {
   const rooms = new Map(),
     refresh = mapForRooms(rooms, { stream: true })
   const p = { hp: 1, x: 0, z: 0 }
   const marker = { x: 540, y: 25, z: 1205 }
   rooms.set(0, roomWith(p))
   try {
-    for (const key of ['rope', 'secondary', 'ledge', 'pending']) {
+    for (const key of ['rope', 'retract', 'ledge', 'pending']) {
       p[key] = marker
       await refresh()
       assert.equal(floor(marker.x, marker.z), marker.y)
@@ -99,13 +103,19 @@ test('every occupied traversal point pins collision geometry until release, incl
 })
 
 test('a recorded route produces identical authoritative snapshots on two seeded replays', () => {
+  let previous = 0
   const frames = Array.from({ length: 180 }, (_, t) => {
-    const tap = t % 39 === 0 ? 16 : t % 26 === 10 ? 32 : t % 10 === 4 ? 64 : 0
+    const mask =
+      1 | (t % 39 < 22 ? 16 : 0) | (t % 67 >= 31 && t % 67 < 41 ? 32 : 0)
+    const strike = t % 10 === 4 ? 64 : 0
+    const tap = (mask & ~previous) | strike
+    const release = (previous & ~mask) | strike
+    previous = mask
     return controls({
       seq: t + 1,
-      mask: 1,
+      mask,
       tap,
-      release: tap,
+      release,
       yaw: t * 0.03,
       pitch: -0.5,
       tick: t,

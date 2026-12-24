@@ -52,12 +52,20 @@ try {
         JSON.stringify(r),
       )
     }
-    await p.tap('[data-key=Space]')
+    const cdp = await p.context().newCDPSession(p)
+    const box = await p.locator('[data-key=Space]').boundingBox()
+    await cdp.send('Input.dispatchTouchEvent', {
+      type: 'touchStart',
+      touchPoints: [{ x: box.x + box.width / 2, y: box.y + box.height / 2 }],
+    })
     await p.waitForFunction(() =>
       document.getElementById('hint').textContent.includes('brake'),
     )
     await capture(p, 'Touch-' + width)
-    await p.tap('[data-key=Shift]')
+    await cdp.send('Input.dispatchTouchEvent', {
+      type: 'touchEnd',
+      touchPoints: [],
+    })
     await p.waitForFunction(
       () => !document.getElementById('hint').textContent.includes('brake'),
     )
@@ -99,13 +107,19 @@ try {
   await p.check('#roam')
   await press(0)
   await p.waitForSelector('#alive')
-  await press(7)
+  await down(7, true)
   await p.waitForFunction(() =>
     document.getElementById('hint').textContent.includes('brake'),
   )
-  await press(4)
+  await down(7, false)
   await p.waitForFunction(
     () => !document.getElementById('hint').textContent.includes('brake'),
+  )
+  await down(4, true)
+  await press(7)
+  await down(4, false)
+  await p.waitForFunction(() =>
+    document.getElementById('ability').textContent.includes('Zip'),
   )
   await press(14)
   assert.equal(await p.locator('.moveRow').count(), 36)

@@ -271,7 +271,11 @@ async function runRoom(seconds) {
         const t = Math.floor((now - start) / 50) // retain previous 20 Hz route timings
         const dense =
           mode === 'dense' || (spread && game.tick >= convergence * 30)
-        const next = dense ? 0 : 1 | (t % 34 < 25 ? 16 : 0)
+        // Long Space holds complete the five-step cast. Shift overlaps
+        // some casts for a zip and starts before others to test both orders.
+        const next = dense
+          ? 0
+          : 1 | (t % 34 < 25 ? 16 : 0) | (t % 46 < 6 ? 32 : 0)
         const action =
           t === old
             ? 0
@@ -283,9 +287,7 @@ async function runRoom(seconds) {
                   : 0
               : t % 19 === 0
                 ? 64
-                : t % 46 === 0
-                  ? 32
-                  : 0
+                : 0
         old = t
         const opponent = game.actors[(id + 1) % n]
         const yaw = dense

@@ -263,6 +263,10 @@ export function prepare(g, p, input) {
   if (p.trip) return i
   const pressed = i.tap & (attacks | travel)
   if (p.queued && p.queued.expires < g.tick) p.queued = null
+  // Releasing during stun cancels a reserved swing. A later press must
+  // capture its own aim instead of reusing an obsolete recovery.
+  if (p.queued?.recovery && p.queued.tap & key.Space && !(i.mask & key.Space))
+    p.queued = null
   if (p.stun || p.grippedBy >= 0) {
     if (pressed && !p.queued)
       p.queued = {
@@ -287,9 +291,13 @@ export function prepare(g, p, input) {
       i.tap &= ~key.Space
     }
   }
+  // Jump while swinging means zip. A plain jump following a confirmed
+  // launcher still deliberately pursues the opponent.
+  const zipIntent = !!((i.mask | i.tap) & key.Space)
   // A launch follow can be requested just before contact. A miss
   // cancels it so a failed launcher never becomes a jump on the ground.
   if (
+    !zipIntent &&
     p.combo === 'MN' &&
     p.attack &&
     i.tap & key.Shift &&
@@ -300,10 +308,16 @@ export function prepare(g, p, input) {
     i.release &= ~key.Shift
   }
   if (p.followAt === g.tick) {
-    if (p.combo === 'MN' && p.confirmed) i.tap |= key.Shift
+    if (!zipIntent && p.combo === 'MN' && p.confirmed) i.tap |= key.Shift
     p.followAt = 0
   }
-  if (p.combo === 'MN' && p.confirmed && !p.pursuit && i.tap & key.Shift) {
+  if (
+    !zipIntent &&
+    p.combo === 'MN' &&
+    p.confirmed &&
+    !p.pursuit &&
+    i.tap & key.Shift
+  ) {
     const q = g.actors[p.focus]
     if (live(p, q) && dist(p, q) < 10 && visible(p, q)) {
       detach(p)

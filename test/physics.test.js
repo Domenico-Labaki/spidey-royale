@@ -208,55 +208,121 @@ test('aiming the camera alone never steers an idle or cruising fighter in the li
 })
 
 const coord = ({ x, y, z }) => ({ x, y, z })
-test('Space release stays attached, tap transfers on captured aim and hold brakes without changing lines', () => {
-  for (let k = 0; k < 3; k++) {
+function frames(p, mask, count = 1, yaw = 0) {
+  for (let i = 0; i < count; i++) integrate(p, { mask, yaw })
+}
+test('hold casts with delay, release retracts immediately, recast waits with a frozen target', () => {
+  for (let k = 0; k < 4; k++) {
     const p = solo(k)
-    integrate(p, { mask: flight, yaw: 0 })
-    const first = coord(p.rope)
-    for (let i = 0; i < 6; i++) integrate(p, { mask: buttons.W, yaw: 0 })
-    assert.deepEqual(coord(p.rope), first)
-    integrate(p, { mask: flight, yaw: 0 })
-    const other = coord(p.pending)
-    assert.notDeepEqual(other, first)
-    integrate(p, { mask: 0, yaw: Math.PI })
-    assert.deepEqual(coord(p.rope), other)
+    for (let i = 1; i <= 4; i++) {
+      frames(p, flight)
+      assert.equal(p.travelTicks, i)
+      assert.ok(!p.rope && !p.gliding)
+    }
+    const first = p.pending
+    frames(p, flight)
+    if (k !== 3) assert.deepEqual(coord(p.rope), first)
+    else assert.ok(p.gliding)
+    frames(p, buttons.W)
+    assert.ok(!p.rope && !p.gliding)
+    assert.equal(p.retractTicks, 3)
+    frames(p, flight)
+    assert.equal(p.retractTicks, 2)
+    assert.equal(p.travelTicks, 0)
+    assert.ok(p.castQueued)
+    const other = p.pending
+    frames(p, buttons.Space, 5, 0.7)
+    assert.equal(p.travelTicks, 4)
+    frames(p, buttons.Space, 1, 0.7)
     assert.equal(p.casts, 2)
-    for (let i = 0; i < 6; i++) integrate(p, { mask: flight, yaw: 0 })
-    assert.ok(p.braking && p.secondary)
-    assert.deepEqual(coord(p.rope), other)
-    integrate(p, { mask: 0, yaw: 0 })
-    assert.ok(!p.braking && !p.secondary)
-    assert.deepEqual(coord(p.rope), other)
+    if (k !== 3) assert.deepEqual(coord(p.rope), other)
+    else assert.ok(p.gliding)
   }
 })
-test('jump release cancels pending transfer and a new tap wins over a held dive', () => {
+test('releasing before latch retracts only the cast fraction and cannot generate a takeoff', () => {
+  for (let count = 1; count <= 4; count++) {
+    const p = solo()
+    frames(p, buttons.Space, count)
+    frames(p, 0)
+    assert.equal(p.retract.fraction, count / 5)
+    assert.equal(p.casts, 0)
+    assert.equal(p.y, start.h)
+    assert.ok(p.ground)
+  }
+})
+test('a fresh hold arrests a dive without needing to release the dive input', () => {
   for (const [k] of heroes.entries()) {
     const p = solo(k)
-    integrate(p, { mask: flight, yaw: 0 })
-    for (let j = 0; j < 19; j++) integrate(p, { mask: buttons.W, yaw: 0 })
-    integrate(p, { mask: flight, yaw: 0 })
-    assert.ok(p.travelTicks)
-    integrate(p, { mask: buttons.Shift | flight, yaw: 0 })
-    assert.equal(p.travelTicks, 0)
-    for (let i = 0; i < 3; i++) integrate(p, { mask: buttons.Ctrl, yaw: 0 })
+    frames(p, flight, 24)
+    frames(p, buttons.Ctrl, 3)
     assert.ok(!p.rope && !p.gliding && p.diving && p.vy < 0)
-    integrate(p, { mask: buttons.Ctrl | buttons.Space, yaw: 0 })
+    frames(p, buttons.Ctrl | buttons.Space, 5)
     assert.equal(p.casts, 2)
     assert.ok(!p.diving && (p.gliding || p.rope) && p.vy > -5)
-    integrate(p, { mask: buttons.Ctrl, yaw: 0 })
-    assert.equal(p.diving, false)
   }
 })
-test('cancelled charge never jumps on blur or resumed held keys', () => {
+test('Shift launches immediately, hold affects height and cancel cannot invent a jump', () => {
+  const short = solo(),
+    long = solo()
+  frames(short, buttons.Shift)
+  frames(long, buttons.Shift)
+  assert.ok(!short.ground && short.vy > 0)
+  frames(short, 0, 10)
+  frames(long, buttons.Shift, 10)
+  assert.ok(long.y > short.y + 0.6)
   const p = solo()
-  for (let tick = 0; tick < 25; tick++) integrate(p, { mask: buttons.Shift })
-  assert.equal(p.charge, 1)
-  integrate(p, { cancel: true, mask: 0, release: buttons.Shift })
-  assert.equal(p.charge, 0)
+  frames(p, flight, 3)
+  integrate(p, { cancel: true, mask: 0 })
   integrate(p, { mask: buttons.Shift | buttons.Space, tap: 0 })
-  integrate(p, { mask: 0 })
+  frames(p, 0)
   assert.equal(p.casts, 0)
   assert.equal(p.y, start.h)
+})
+test('a committed directional zip uses the press heading for every facing and both button orders', () => {
+  const { W, A, S, D, Space, Shift } = buttons
+  for (const k of [0, 1, 2, 3])
+    for (const [mask, angle] of [
+      [0, 0],
+      [W, 0],
+      [A, -2],
+      [D, 2],
+      [S, 4],
+      [W | A, -1],
+      [W | D, 1],
+      [S | A, -3],
+      [S | D, 3],
+    ])
+      for (const first of [Shift, Space]) {
+        const p = solo(k),
+          yaw = 0.32
+        frames(p, first | mask, 1, yaw)
+        frames(p, Shift | Space | mask, 1, yaw)
+        assert.ok(p.zipPending)
+        for (let i = 0; i < 9 && !p.zipTicks; i++) frames(p, 0, 1, -1)
+        assert.equal(p.zipTicks, 8)
+        const heading = yaw + (Math.PI * angle) / 4
+        assert.ok(p.vx * Math.sin(heading) - p.vz * Math.cos(heading) > 18)
+        assert.ok(p.vy > 0 && p.vy < 8)
+        assert.equal(p.casts, 1)
+        frames(p, Shift | Space, 18)
+        assert.equal(p.casts, 1)
+      }
+})
+test('a tap in empty air can zip but repeated zips cannot gain altitude', () => {
+  const p = solo()
+  Object.assign(p, { x: 3500, y: 310, z: 7200, ground: false })
+  for (let n = 0; n < 6; n++) {
+    integrate(p, {
+      mask: 0,
+      tap: buttons.Space | buttons.Shift,
+      release: buttons.Space | buttons.Shift,
+      yaw: 0,
+    })
+    assert.ok(!p.pending && p.zipPending)
+    frames(p, 0, 27)
+  }
+  assert.equal(p.casts, 6)
+  assert.ok(p.y < 310)
 })
 test('intentional edge capture locks hands to the lip, then vault, drop or ignore', () => {
   const falling = () => {
@@ -284,7 +350,7 @@ test('intentional edge capture locks hands to the lip, then vault, drop or ignor
   }
   const q = falling()
   integrate(q, { mask: buttons.W, yaw: 0 })
-  integrate(q, { mask: buttons.S, yaw: 0 })
+  integrate(q, { mask: buttons.S | buttons.Space, yaw: 0 })
   integrate(q, { mask: buttons.W, yaw: 0 })
   assert.ok(!q.ledge && !q.climbing)
 })
@@ -338,56 +404,43 @@ test('water ends traversal and allows diving and surfacing', () => {
 })
 test('transport clears movement and takes exactly six seconds per crossing', () => {
   const p = solo()
-  integrate(p, { mask: flight, yaw: 0 })
+  frames(p, flight, 5)
   assert.ok(p.rope)
   for (const direction of [1, -1]) {
     p.trip = direction
     p.ferry = 0
     for (let i = 0; i < 179; i++) integrate(p, { mask: flight, yaw: 0 })
     assert.equal(p.trip, direction)
-    assert.ok(!p.rope && !p.charge && !p.ledge)
+    assert.ok(!p.rope && !p.travelTicks && !p.ledge)
     integrate(p, { mask: 0 })
     assert.equal(p.trip, 0)
     assert.deepEqual(coord(p), coord(direction > 0 ? torch : battery))
   }
 })
 
-test('glider boost, braking, and charged remounts draw from a single airborne lift budget', () => {
+test('glider boost and braking draw from the same lift budget through remounts', () => {
   const p = solo(3)
   Object.assign(p, { x: 3900, z: 7200, y: 60, ground: false, vy: -20 })
-  const powered = buttons.W | buttons.Sprint
-  integrate(p, { mask: powered | buttons.Space, yaw: 0 })
-  for (let i = 0; i < 20; i++)
-    integrate(p, { mask: powered | buttons.Shift, yaw: 0 })
-  const prior = p.lift
-  integrate(p, { mask: powered, yaw: 0 })
-  const after = p.lift
-  assert.ok(after < prior && !p.gliding)
-  integrate(p, { mask: powered | buttons.Space, yaw: 0 })
-  assert.ok(p.lift < after && p.gliding)
-  integrate(p, { mask: powered, yaw: 0 })
-  for (let i = 0; i < 10; i++) integrate(p, { mask: flight, yaw: 0 })
-  assert.ok(p.braking && p.lift < after - 6)
-  for (let i = 0; i < 160; i++) integrate(p, { mask: powered, yaw: 0 })
+  frames(p, flight | buttons.Sprint, 30)
+  const before = p.lift
+  frames(p, 0)
+  assert.ok(!p.gliding)
+  frames(p, buttons.Space | buttons.S, 12)
+  assert.ok(p.braking && p.lift < before)
+  frames(p, flight | buttons.Sprint, 180)
   assert.equal(p.lift, 0)
   const y = p.y
-  for (let i = 0; i < 8; i++) {
-    for (let t = 0; t < 20; t++)
-      integrate(p, { mask: powered | buttons.Shift, yaw: 0 })
-    integrate(p, { mask: powered, yaw: 0 })
-    integrate(p, { mask: powered | buttons.Space, yaw: 0 })
-  }
-  assert.ok(p.y < y && p.lift === 0 && p.gliding)
+  frames(p, flight | buttons.Sprint, 30)
+  assert.ok(p.y < y)
 })
-
 test('reverse steering slows the approach without swapping lines, while a coast preserves its heading', () => {
   for (const [k] of heroes.entries()) {
     const p = solo(k)
-    for (let i = 0; i < 14; i++)
-      integrate(p, { mask: i ? buttons.W : flight, yaw: 0 })
+    for (let i = 0; i < 14; i++) integrate(p, { mask: flight, yaw: 0 })
     const before = Math.hypot(p.vx, p.vz)
     const anchor = p.rope && coord(p.rope)
-    for (let i = 0; i < 11; i++) integrate(p, { mask: buttons.S, yaw: 0 })
+    for (let i = 0; i < 11; i++)
+      integrate(p, { mask: buttons.S | buttons.Space, yaw: 0 })
     assert.ok(Math.hypot(p.vx, p.vz) < before * 0.75)
     assert.ok(p.vz < 0)
     if (anchor) assert.deepEqual(coord(p.rope), anchor)
@@ -408,9 +461,30 @@ test('the constraint lets a slack line fall freely and a taut one removes outwar
       len: p === slack ? 40 : 20,
       age: 0.8,
     }
-    integrate(p, { mask: buttons.S, yaw: 0 })
+    integrate(p, { mask: buttons.S | buttons.Space, yaw: 0 })
   }
   assert.ok(Math.abs(slack.vy + 7.6) < 1e-6)
   assert.ok(Math.abs(taut.vy) < 1e-6)
   assert.equal(taut.y, 120)
+})
+
+test('a fresh Space hold during a zip waits through retrieval then casts with the sampled heading', () => {
+  for (const [k] of heroes.entries()) {
+    const p = solo(k)
+    integrate(p, {
+      mask: 0,
+      tap: buttons.Space | buttons.Shift,
+      release: buttons.Space | buttons.Shift,
+      yaw: 0,
+    })
+    frames(p, 0, 4)
+    assert.equal(p.zipTicks, 8)
+    frames(p, buttons.Space)
+    assert.ok(!p.zipTicks && p.castQueued && p.retractTicks === 3)
+    const target = p.pending
+    frames(p, buttons.Space, 7, Math.PI)
+    assert.equal(p.casts, 2)
+    if (k !== 3) assert.deepEqual(coord(p.rope), target)
+    else assert.ok(p.gliding)
+  }
 })

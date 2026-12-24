@@ -26,7 +26,6 @@ export class InputQueue {
   cancel(seq = this.received) {
     this.input = neutral(this.input.yaw)
     this.mask = 0
-    this.charges = null
     this.cancelQueued = true
     this.queue.length = 0
     this.heldTicks = 0
@@ -48,24 +47,19 @@ export class InputQueue {
     // Explicit edges handle an entire tap completed between two render frames.
     // A held key may only become another press if it was also released.
     frame.tap &= ~this.mask | frame.release
-    frame.release = (frame.release & this.mask) | (frame.tap & ~frame.mask)
+    frame.release =
+      (frame.release & this.mask) | ((frame.tap | this.mask) & ~frame.mask)
     this.mask = frame.mask
+    // A later sample supersedes an unsimulated steering-only update.
+    // Never delay a release behind an obsolete held mask.
     const tail = this.queue.at(-1)
-    if (
-      tail &&
-      !tail.tap &&
-      !tail.release &&
-      !frame.tap &&
-      !frame.release &&
-      frame.mask === tail.mask
-    )
-      this.queue.pop()
+    if (tail && !tail.tap && !tail.release) this.queue.pop()
     this.queue.push(frame)
     return true
   }
   next(tick, actor) {
     // A frame received immediately after focus is restored must not skip
-    // cancellation of the old charge, buffered strike, or transfer gesture.
+    // cancellation of the old jump, buffered strike, or queued cast.
     if (this.cancelQueued) {
       this.cancelQueued = false
       return this.input
@@ -77,19 +71,7 @@ export class InputQueue {
         this.cancel()
         return this.input
       }
-      // Preserve the sampled duration of a jump charge or braking hold
-      // even when the press and release arrive in one delayed batch.
-      this.charges ??= new Map()
-      for (const [bit, start] of this.charges) {
-        if (!(frame.release & bit)) continue
-        const delta = (frame.seq - start.seq) & 65535
-        if (delta <= maxAge && tick - start.tick < delta) return this.input
-      }
       this.queue.shift()
-      for (const bit of [buttons.Space, buttons.Shift]) {
-        if (frame.tap & bit) this.charges.set(bit, { seq: frame.seq, tick })
-        if (frame.release & bit) this.charges.delete(bit)
-      }
       // A throw queued during an old grip cannot turn into an unrelated
       // technique after release. Early presses on the pending grab stay valid.
       const expired = actor?.grip >= 0 && actor.gripUntil <= tick + 1

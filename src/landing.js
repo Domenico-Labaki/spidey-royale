@@ -1,9 +1,9 @@
 import { buttons as key } from './fighters.js'
 import { integrate } from './motion.js'
 
-// Sample the exact Jump release now, including charge and any steering.
+// Sample the exact Space release now, including momentum and any steering.
 // A preview must never consume input, select another anchor, or mutate
-// a live rope, even on the frame a second cast is still undecided.
+// a live rope, even when a cast is still travelling toward a surface.
 export function predictLanding(actor, yaw) {
   if (
     !actor.hp ||
@@ -19,14 +19,14 @@ export function predictLanding(actor, yaw) {
   )
     return null
   const p = { ...actor }
-  for (const k of ['rope', 'secondary', 'pending']) if (p[k]) p[k] = { ...p[k] }
-  const mask = p.held & (key.W | key.S | key.A | key.D | key.Ctrl | key.Sprint)
-  const attached = !!(p.gliding || p.rope)
+  for (const k of ['rope', 'retract', 'pending']) if (p[k]) p[k] = { ...p[k] }
+  const mask =
+    p.held & (key.W | key.S | key.A | key.D | key.Ctrl | key.Sprint | key.Shift)
   const input = {
     mask,
     yaw,
-    tap: attached && !p.charge ? key.Shift : 0,
-    release: attached ? key.Shift : 0,
+    tap: 0,
+    release: key.Space,
   }
   for (let i = 0; i < 104; i++) {
     integrate(p, input)

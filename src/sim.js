@@ -277,10 +277,24 @@ export class Arena {
     if (p.ledge || (p.ground && aim.y - p.y > 3 && phase % 36 === 0))
       mask |= key.Shift
     if (!p.hench || owner) {
-      if ((p.rope || p.gliding) && (d < 10 || phase % 67 > 55))
-        mask |= key.Shift
-      else if (!p.rope && !p.gliding && d > 19 && phase % 23 === 0)
-        tap |= key.Space
+      // AI uses the same held input and wind-up as a player. Keep the
+      // original line until the approach, then coast before the next cast.
+      const traveling = p.rope || p.gliding || p.travelTicks || p.castQueued
+      if (traveling && !p.zipPending && d >= 10 && phase % 67 <= 55)
+        mask |= key.Space
+      else if (
+        !traveling &&
+        !p.wall &&
+        !p.ledge &&
+        !p.zipTicks &&
+        !p.retractTicks &&
+        d > 19 &&
+        phase % 23 === 0
+      ) {
+        mask |= key.Space
+        if (!p.zipCooldown && d < 42 && Math.abs(aim.y - p.y) < 4)
+          mask |= key.Shift
+      }
       if (p.y - aim.y > 10 && d < 19) mask |= key.Ctrl
     }
     if (fighting) {

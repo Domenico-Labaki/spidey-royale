@@ -27,7 +27,7 @@ function requested(rooms) {
       if (!actor.hp && !(actor.downBy >= 0)) continue
       include(actor, actor.hp ? loadRadius : clearance)
       include(actor.rope, clearance)
-      include(actor.secondary, clearance)
+      include(actor.retract, clearance)
       include(actor.pending, clearance)
       include(actor.ledge, clearance)
     }

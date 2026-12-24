@@ -19,29 +19,31 @@ A rooftop battle royale set in New York City. Set a callsign and pick a fighter.
 | --- | --- | --- | --- |
 | Move or swim | WASD | WASD | Left stick |
 | Look independently | Arrows or drag | Arrows or drag | Right stick |
-| Attach, transfer or brake | Space | Space | RT |
-| Jump, charge, launch or vault | Shift | Shift | LB |
-| Climb while steering into a wall | Hold F | Hold F | Hold A |
-| Dive | V | V | LT |
-| Boost | Q | Q | Click left stick |
+| Swing or glide | Hold Space | Hold Space | Hold RT |
+| Brake on a line or board | S | S | Pull back |
+| Jump or vault | Shift | Shift | LB |
+| Directional zip | Shift + Space | Shift + Space | LB + RT |
 | Strike, technique, dodge | M, N, B | J, K, L | X, Y, B |
-| Interact or recruit | E | E | RB |
-| Use equipped power | R | R | D-pad down |
-| City map | G | M | View |
-| Next objective | T | T | D-pad right |
-| Move list | L | B | D-pad left |
+| Sprint, climb, dive or boost | J | M | Left stick click, A, LT |
+| City map | Tap K | Tap B | View |
+| Interact or recruit | K + M | B + J | RB |
+| Use equipped power | K + N | B + K | D-pad down |
+| Move list | K + B | B + L | D-pad left |
+| Next objective | K + J | B + M | D-pad right |
 | Menu | Esc | Esc | Menu |
 
-On touchscreens, move with the stick and drag the view to look. You can aim while charging by dragging from Jump. Tap the power slot to activate a pickup.
+**Five action letters.** Hold the map key before pressing a shortcut. Release it without choosing a shortcut to see the map. For an interaction you can also tap Ctrl or Command alone. The movement key chooses a skill when pressed. Hold it on foot to sprint, against a wall to climb, in free fall to dive or on a swing or glide to boost. Release and press again to change skills. Sprinting into a building will not start a climb.
+
+On touchscreens, move with the stick and drag the view to look. Hold Swing or Glide to travel. Press Jump at the same time to zip. Tap the power slot to activate a pickup.
 
 ### Pick a roof
 
-1. Start in **Solo** with **Free roam** on. Aim at a visible wall or roof edge. Tap **Space** to attach. You stay attached when you let go. Holding the first press never changes the anchor.
-2. Tap **Space** again to transfer to another surface. If the new point is blocked you keep your line. Hold the second press to brake. Release the brake to continue the arc.
-3. Aim with the arrows. Hold **Shift** to charge, then release to launch. The ring predicts touchdown if you maintain the current steering. Ease off as you approach the roof. Steer into an edge to catch it, jump to vault or steer away to drop. A wall collision alone will not start a climb.
-4. For a dive, use **V** while falling. Tap **Space** again to catch a visible surface, even if you are still holding Dive.
+1. Start in **Solo** with **Free roam** on. Aim at a visible wall or roof edge and **hold Space**. The line takes about 0.13 seconds to reach its target. Aim is fixed when you press. Releasing before the line attaches cancels the cast.
+2. Press **S** to slow down. Release **Space** to let go. The line reels back over 0.10 seconds. Press and hold again during that animation to queue the next shot.
+3. The landing ring predicts touchdown if you release now and maintain your steering. Steer into an edge to catch it, jump to vault or steer away to drop. Press **Shift** on foot to jump immediately. Hold it for a higher jump.
+4. Press **Shift + Space** together for a short forward zip with a little lift. Add any WASD direction to aim, including diagonals. It works on foot and in the air. If no anchor is in range, you still get a short burst. A brief cooldown prevents repeated upward launches.
 
-Spider-Man favors longer arcs. Black Cat turns quickly on a short grapple. Venom has a heavier pull. Green Goblin uses Space to ride and bank his board. Hold **Q** to climb. Powered lift, braking and a charged dismount draw on a six-second reserve. Coasting still works after it runs out. Land or swim to refill.
+Spider-Man favors longer arcs. Black Cat turns quickly on a short grapple. Venom has a heavier pull. Green Goblin uses Space to deploy his board. Hold the movement key to climb. Powered flight and braking draw on a six-second reserve. Coasting still works after it runs out. Land or swim to refill.
 
 ### Win a duel
 
@@ -55,7 +57,7 @@ Human opponents have a red PLAYER tag and a white ring on the map. Bots have a B
 
 ## Explore New York
 
-Select **Solo** and enable **Free roam**. Open the map with M in Classic or G in M N B. Use the numbered shortcuts 1–8 for fast travel, or Tab and Enter to select a map control. Switch between Manhattan, the five boroughs and a close view. Fast travel is disabled in competitive play.
+Select **Solo** and enable **Free roam**. Tap B in Classic or K in M N B to open the map. Use the numbered shortcuts 1–8 for fast travel, or Tab and Enter to select a map control. Switch between Manhattan, the five boroughs and a close view. Fast travel is disabled in competitive play.
 
 The loading percentage tracks completed startup files and final setup. On supported browsers the game caches the client and visited districts. A subsequent launch checks the small HTML page for updates. The browser may evict stored files, and online matches always need a connection.
 
@@ -80,7 +82,7 @@ Use Node.js 24 and run `npm ci`. Start the WebSocket server with `npm start`, th
 
 ## Hosting and data
 
-Client and server use protocol 5. A version mismatch prevents joining until the matching build is available. GitHub Actions checks and publishes the static client on main. Render runs the authoritative Node server with a 30 Hz simulation and 10 Hz snapshot stream. Button presses and releases go out on the next simulation step. Continuous steering updates at 10 Hz. Faraway and idle actors send fewer updates. The server defaults to two concurrent rooms, stores live matches in memory and exposes `/health`, `/play` and `/leaders`. Restarting the server ends active rooms. A sleeping instance can take time to accept the first connection.
+Client and server use protocol 6. A version mismatch prevents joining until the matching build is available. GitHub Actions checks and publishes the static client on main. Render runs the authoritative Node server with a 30 Hz simulation and 10 Hz snapshot stream. Button presses and releases go out on the next simulation step. Continuous steering updates at 10 Hz. Faraway and idle actors send fewer updates. The server defaults to two concurrent rooms, stores live matches in memory and exposes `/health`, `/play` and `/leaders`. Restarting the server ends active rooms. A sleeping instance can take time to accept the first connection.
 
 Set `DATABASE_URL` only on the server for optional Neon scoring. Match results use a single write and the leaderboard caches reads for two minutes. The leaderboard shows callsigns and match totals. Local games and forfeits do not post scores. The optional server variables `ORIGINS`, `MAX_ROOMS` and `PORT` control access and capacity. Use `VITE_ARENA` to point the client at a different HTTP service.
 

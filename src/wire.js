@@ -4,7 +4,7 @@ import { moveByCode, routes } from './fighters.js'
 
 // Protocol and move catalog change together. Browser and server share these
 // codecs. Inputs are intent only, never a claimed position, hit or damage.
-export const protocol = 5
+export const protocol = 6
 export const inputSize = 18
 export const newer = (a, b) => a !== b && ((a - b) & 65535) < 32768
 const angle = (v) => Math.atan2(Math.sin(v), Math.cos(v))
@@ -128,10 +128,10 @@ const ground = 1,
   wallRun = 64,
   braking = 128,
   rope = 256,
-  secondary = 512,
+  gesture = 512,
   ledge = 1024,
   hit = 2048,
-  charge = 4096,
+  cooldowns = 4096,
   bank = 8192,
   pair = 16384,
   attack = 32768
@@ -146,10 +146,17 @@ function flagsFor(p) {
     (p.wallRun ? wallRun : 0) |
     (p.braking ? braking : 0) |
     (p.rope ? rope : 0) |
-    (p.secondary ? secondary : 0) |
+    (p.travelTicks ||
+    p.retractTicks ||
+    p.zipTicks ||
+    p.castQueued ||
+    p.pending ||
+    p.retract ||
+    p.zipPending
+      ? gesture
+      : 0) |
     (p.ledge ? ledge : 0) |
     (p.hit ? hit : 0) |
-    (p.charge ? charge : 0) |
     (p.bank ? bank : 0) |
     (p.grip >= 0 || p.grippedBy >= 0 ? pair : 0) |
     (p.action || p.combo || p.confirmed || p.pursuit ? attack : 0)
@@ -209,7 +216,21 @@ export function encode(
       (p.flame ? 16 : 0) |
       (p.trip ? 32 : 0) |
       (p.hp % 1 ? 64 : 0)
-    const flags = flagsFor(p)
+    let flags = flagsFor(p)
+    // Omit inactive local clocks, without depending on any previous packet.
+    if (
+      local &&
+      (p.window ||
+        p.cd ||
+        p.lock ||
+        p.inv ||
+        p.stun ||
+        p.counterUntil > arena.tick ||
+        p.stunCap > arena.tick ||
+        p.immuneUntil > arena.tick ||
+        p.miss)
+    )
+      flags |= cooldowns
     const yaw = scaled(angle(p.yaw), 40)
     if (!local) {
       const range = dist2(p, me)
@@ -223,12 +244,18 @@ export function encode(
         !(flags & pair || prev.flags & pair)
       ) {
         if (!p.hp && p.downBy < 0) continue
-        if (range > 120 ** 2 && arena.tick % 15 !== 0) continue
-        if (range > 48 ** 2 && range <= 120 ** 2 && arena.tick % 6 !== 0)
-          continue
+        // A 3-tick retraction fits exactly one regular snapshot. Keep all
+        // visible travel transitions at full cadence, including the first
+        // idle state after the gesture, even on a stationary character.
+        // Match the 145-unit actor visibility limit in view.js. A client
+        // that saw a cast should also see it end if the actor moves away.
+        const visibleGesture =
+          prev.flags & gesture || (range < 145 ** 2 && flags & gesture)
+        const cadence = range > 120 ** 2 ? 15 : range > 48 ** 2 ? 6 : 1
+        if (!visibleGesture && arena.tick % cadence !== 0) continue
         if (
           flags === prev.flags &&
-          !(flags & (rope | attack | charge | bank)) &&
+          !(flags & (rope | attack | gesture | bank)) &&
           yaw === prev.yaw &&
           p.x === prev.x &&
           p.y === prev.y &&
@@ -279,42 +306,66 @@ export function encode(
       else word(scaled(p.rope.len, 128))
       word(Math.min(65535, scaled(p.rope.age, 30)))
     }
-    if (flags & secondary) point(p.secondary, exact)
+    if (flags & gesture) {
+      // The old line may still be visible as a fresh target is selected.
+      // Goblin uses the same clock with neither physical point present.
+      word(
+        (p.travelTicks || 0) |
+          (p.retractTicks << 3) |
+          (p.zipTicks << 5) |
+          (p.castQueued ? 512 : 0) |
+          (p.zipPending ? 1024 : 0) |
+          (p.pending ? 2048 : 0) |
+          (p.retract ? 4096 : 0),
+      )
+      word(scaled(angle(p.travelYaw), 10000))
+      if (p.pending) point(p.pending, exact)
+      if (p.retract) {
+        point(p.retract, exact)
+        byte(scaled(p.retract.fraction, 100))
+      }
+    }
     if (flags & ledge) point(p.ledge, exact)
-    if (flags & charge) byte(scaled(p.charge, 100))
     if (flags & bank) byte(scaled(p.bank, 127))
     if (flags & pair) {
       byte(p.grip >= 0 ? p.grip + 1 : 0)
       byte(p.grippedBy >= 0 ? p.grippedBy + 1 : 0)
       byte(deadline(p.gripUntil, arena.tick))
     }
-    if (flags & attack || local) {
+    if (flags & attack) {
       byte(p.action | (p.confirmed ? 16 : 0) | (p.pursuit ? 32 : 0))
       byte(moveByCode(p.k, p.combo)?.id || 0)
       byte(centiseconds(p.anim))
       byte((p.focus ?? -1) + 1)
-      word(p.serial)
     }
+    if (local || flags & attack) word(p.serial)
     if (!local) continue
     word(p.held)
-    byte(Math.min(22, heldTicks))
-    byte(p.kills)
-    word(p.damage)
-    byte(p.place || 0)
-    byte(centiseconds(p.window))
-    byte(ticks(p.cd))
-    byte(ticks(p.lock))
-    byte(ticks(p.inv))
-    byte(ticks(p.stun))
-    byte(deadline(p.counterUntil, arena.tick))
-    byte(deadline(p.stunCap, arena.tick))
-    byte(deadline(p.immuneUntil, arena.tick))
-    byte(
-      (p.travelTicks || 0) | (p.preventGrab ? 64 : 0) | (p.pending ? 128 : 0),
+    const scored = p.kills || p.damage || p.place
+    // Local prediction timers share two bytes. All durations are integer ticks.
+    word(
+      Math.min(22, heldTicks) |
+        (p.jumpTicks << 5) |
+        (p.zipCooldown << 9) |
+        (p.preventGrab ? 16384 : 0) |
+        (scored ? 32768 : 0),
     )
-    if (p.travelTicks) word(scaled(angle(p.travelYaw), 10000))
-    if (p.pending) point(p.pending, true)
-    byte(centiseconds(p.miss))
+    if (scored) {
+      byte(p.kills)
+      word(p.damage)
+      byte(p.place || 0)
+    }
+    if (flags & cooldowns) {
+      byte(centiseconds(p.window))
+      byte(ticks(p.cd))
+      byte(ticks(p.lock))
+      byte(ticks(p.inv))
+      byte(ticks(p.stun))
+      byte(deadline(p.counterUntil, arena.tick))
+      byte(deadline(p.stunCap, arena.tick))
+      byte(deadline(p.immuneUntil, arena.tick))
+      byte(centiseconds(p.miss))
+    }
     word(p.casts)
     if (p.k === 3) byte(p.lift)
   }
@@ -389,14 +440,22 @@ export function decode(buf, arena, id) {
             age: word() / 30,
           }
         : null
-    p.secondary = flags & secondary ? point(exact) : null
+    const phase = flags & gesture ? word() : 0
+    p.travelTicks = phase & 7
+    p.retractTicks = (phase >> 3) & 3
+    p.zipTicks = (phase >> 5) & 15
+    p.castQueued = !!(phase & 512)
+    p.zipPending = !!(phase & 1024)
+    p.travelYaw = flags & gesture ? short() / 10000 : 0
+    p.pending = phase & 2048 ? point(exact) : null
+    p.retract =
+      phase & 4096 ? { ...point(exact), fraction: byte() / 100 } : null
     p.ledge = flags & ledge ? point(exact) : null
-    p.charge = flags & charge ? byte() / 100 : 0
     p.bank = flags & bank ? signed() / 127 : 0
     p.grip = flags & pair ? byte() - 1 : -1
     p.grippedBy = flags & pair ? byte() - 1 : -1
     p.gripUntil = flags & pair ? until() : 0
-    if (flags & attack || local) {
+    if (flags & attack) {
       const action = byte()
       p.action = action & 15
       p.confirmed = !!(action & 16)
@@ -404,33 +463,39 @@ export function decode(buf, arena, id) {
       p.combo = routes(p.k)[byte() - 1]?.code ?? ''
       p.anim = byte() / 100
       p.focus = byte() - 1
-      p.serial = word()
     } else {
       p.action = p.anim = 0
       p.confirmed = p.pursuit = false
       p.combo = ''
       p.focus = -1
     }
+    if (local || flags & attack) p.serial = word()
     if (!local) continue
     p.held = word()
-    p.heldTicks = byte()
-    p.kills = byte()
-    p.damage = word()
-    p.place = byte()
-    p.window = byte() / 100
-    p.cd = byte() / 30
-    p.lock = byte() / 30
-    p.inv = byte() / 30
-    p.stun = byte() / 30
-    p.counterUntil = until()
-    p.stunCap = until()
-    p.immuneUntil = until()
-    const meta = byte()
-    p.travelTicks = meta & 63
-    p.preventGrab = !!(meta & 64)
-    p.travelYaw = p.travelTicks ? short() / 10000 : 0
-    p.pending = meta & 128 ? point(true) : null
-    p.miss = byte() / 100
+    const timers = word()
+    p.heldTicks = timers & 31
+    p.jumpTicks = (timers >> 5) & 15
+    p.zipCooldown = (timers >> 9) & 31
+    p.preventGrab = !!(timers & 16384)
+    if (timers & 32768) {
+      p.kills = byte()
+      p.damage = word()
+      p.place = byte()
+    } else p.kills = p.damage = p.place = 0
+    if (flags & cooldowns) {
+      p.window = byte() / 100
+      p.cd = byte() / 30
+      p.lock = byte() / 30
+      p.inv = byte() / 30
+      p.stun = byte() / 30
+      p.counterUntil = until()
+      p.stunCap = until()
+      p.immuneUntil = until()
+      p.miss = byte() / 100
+    } else {
+      p.window = p.cd = p.lock = p.inv = p.stun = p.miss = 0
+      p.counterUntil = p.stunCap = p.immuneUntil = 0
+    }
     p.casts = word()
     if (p.k === 3) p.lift = byte()
   }

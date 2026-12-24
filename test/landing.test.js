@@ -7,12 +7,12 @@ import { start, lot, dice } from '../src/island.js'
 
 const solo = (k = 0) => new Arena([{ name: 'Rider', k }], 'roam', 421).actors[0]
 function launch(p, mask, yaw) {
-  integrate(p, { mask, yaw, tap: p.charge ? 0 : key.Shift, release: key.Shift })
+  integrate(p, { mask, yaw, tap: 0, release: key.Space })
   for (let i = 0; i < 104 && !p.ground && !p.wall && !p.swimming; i++)
     integrate(p, { mask, yaw })
   return { x: p.x, y: p.y, z: p.z }
 }
-test('the roof marker samples Jump release for every fighter without advancing live state', () => {
+test('the roof marker samples Space release for every fighter without advancing live state', () => {
   for (const k of [0, 1, 2, 3]) {
     const p = solo(k)
     assert.equal(predictLanding(p, 0), null)
@@ -41,8 +41,8 @@ test('the roof marker samples Jump release for every fighter without advancing l
 test('seeded two-roof drill alternates 10 approaches per target, no ledge saves or preview steering', (t) => {
   const random = dice(421)
   const roofs = [
-    { x: -62.6, h: 41, release: 33, yaw: -0.31 },
-    { x: -57, h: 46, release: 43, yaw: 0.1 },
+    { x: -62.6, h: 41, release: 37, yaw: -0.31 },
+    { x: -57, h: 46, release: 46, yaw: 0.1 },
   ]
   const counts = [0, 0],
     saves = [0, 0]
@@ -54,7 +54,7 @@ test('seeded two-roof drill alternates 10 approaches per target, no ledge saves 
     const launchTick = goal.release + Math.floor(random() * 3) - 1
     const yaw = goal.yaw + (random() - 0.5) * 0.08
     for (let j = 0; j < launchTick; j++) {
-      const input = { mask: key.W | (j === 0 ? key.Space : 0), yaw: 0 }
+      const input = { mask: key.W | key.Space, yaw: 0 }
       integrate(p, input)
       integrate(hidden, input)
       if (j % 2 === 0) predictLanding(p, 0)
@@ -84,14 +84,14 @@ test('seeded two-roof drill alternates 10 approaches per target, no ledge saves 
   }
 })
 
-test('a charged release predicts the correct touchdown and the player can run off it', () => {
+test('a swing release predicts the correct touchdown and the player can run off it', () => {
   const p = solo()
-  for (let f = 0; f < 40; f++)
+  for (let f = 0; f < 46; f++)
     integrate(p, {
-      mask: key.W | (f === 0 ? key.Space : 0) | (f >= 32 ? key.Shift : 0),
+      mask: key.W | key.Space,
       yaw: 0,
     })
-  assert.ok(p.charge > 0 && p.rope)
+  assert.ok(p.rope)
   const before = structuredClone(p)
   const marker = predictLanding(p, 0)
   assert.deepEqual(p, before)

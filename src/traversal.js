@@ -1,5 +1,6 @@
 import { Vector3 as V, Quaternion as Q, Euler } from 'three'
 import { jointChain } from './anatomy.js'
+import { castTicks, retractionTicks } from './motion.js'
 import { sampleAttack, smooth, strikeTargets } from './choreography.js'
 
 const { abs, max, min, hypot, sin, cos, PI, exp } = Math
@@ -22,6 +23,42 @@ const styles = [
   [0.24, 0.18, 0.108, 0.17, 0.35, 2.73],
   [0.23, 0.14, 0.079, 0.11, 0.38, 2.59],
 ]
+
+// The pose and the line use one frame. A queued relaunch cannot expose
+// its anchor until the old strand is all the way back at the wrist.
+export function sampleCast(p, frame = {}, time = 0) {
+  const pulling = p.retractTicks > 0
+  const firing = !pulling && p.travelTicks > 0
+  const zip = !pulling && !firing && p.zipTicks > 0
+  const step = pulling
+    ? -p.retractTicks
+    : firing
+      ? p.travelTicks
+      : zip
+        ? 10 + p.zipTicks
+        : 0
+  if (frame.step !== step || time < frame.since || time - frame.since > 0.15)
+    frame.since = time
+  // A folded glider has no world-space endpoint. Preserve the last
+  // visible opening if the rider aborts a deployment before lock.
+  if (pulling && !(frame.step < 0)) frame.open = frame.draw || 1
+  frame.step = step
+  // Interpolate within the current tick. Only the simulation can lock.
+  const sub = min(0.95, max(0, (time - frame.since) * 30))
+  frame.draw = firing ? unit((p.travelTicks + sub) / castTicks) : 0
+  frame.reel = pulling ? unit((p.retractTicks - sub) / retractionTicks) : 0
+  frame.zip = zip ? unit((p.zipTicks - sub) / 8) : 0
+  frame.zipPending = firing && p.zipPending
+  frame.anchor = pulling ? p.retract : firing || zip ? p.pending : p.rope
+  frame.fraction = pulling
+    ? unit(p.retract?.fraction ?? frame.open) * frame.reel
+    : firing
+      ? frame.draw
+      : zip || p.rope || p.gliding
+        ? 1
+        : 0
+  return frame
+}
 
 // Find a point in the fighter's displayed coordinates. Aim, camera and
 // authoritative combat never depend on rendered bones.
@@ -75,7 +112,8 @@ export function traversal(k, body, bones, sides, baseHeight) {
     fall = 0
   const last = new V(),
     opponent = new V()
-  return (p, time, target, vault) => {
+  const localCast = {}
+  return (p, time, target, vault, cast = sampleCast(p, localCast, time)) => {
     const elapsed = time - then,
       reset = elapsed > 0.16 || elapsed < 0
     const dt = reset ? 0 : elapsed
@@ -100,6 +138,14 @@ export function traversal(k, body, bones, sides, baseHeight) {
       gripping = p.grip >= 0
     const hit = down || grabbed || p.stun > 0
     const attack = hit ? null : sampleAttack(p)
+    const gesture = !hit && !gripping && !hang && !climb && !swim && !vault
+    const castOut = gesture ? cast.draw : 0
+    const reel = gesture ? cast.reel : 0
+    const zip = gesture ? cast.zip : 0
+    const prepare = castOut || reel
+    const stretch = castOut ? smooth(castOut / 0.75) : smooth(reel)
+    const arming = prepare ? sin(PI * prepare) : 0
+    const flight = zip ? smooth(zip * 2.1) : 0
     const brace = !!p.braking
     const breath = sin(time * 2.68 + (p.id || 0) * 0.51)
     const root = body.parent
@@ -124,8 +170,7 @@ export function traversal(k, body, bones, sides, baseHeight) {
       gait = (gait + min(dist / cycleLength, dt * (climb ? 2.45 : 3.15))) % 1
     last.copy(root.position)
     const cycle = gait * 2 * PI,
-      strideWave = sin(cycle),
-      power = p.charge || 0
+      strideWave = sin(cycle)
     const along =
       (vx * sin(p.yaw || 0) - vz * cos(p.yaw || 0)) / max(0.1, running)
     const across =
@@ -210,16 +255,42 @@ export function traversal(k, body, bones, sides, baseHeight) {
       if (kickOff > 0) hipTilt -= 0.79 * unit(kickOff / 0.22)
     } else {
       h +=
-        (sink - 0.087) * move +
-        move * 0.046 * cos(cycle * 2) -
-        0.225 * power -
-        0.29 * landing
+        (sink - 0.087) * move + move * 0.046 * cos(cycle * 2) - 0.29 * landing
       hipOffset = 0.042 * strideWave * move
       hipRoll = 0.049 * strideWave * move
-      hipTilt = along * 0.18 * move + 0.22 * power + 0.29 * landing
+      hipTilt = along * 0.18 * move + 0.29 * landing
       twist = 0.19 * (1 - move) - strideWave * 0.29 * move
-      leanX += move * (0.13 * sprint - 0.07) + 0.26 * landing + 0.11 * power
-      eyes = -0.1 * move - 0.14 * power - 0.31 * landing
+      leanX += move * (0.13 * sprint - 0.07) + 0.26 * landing
+      eyes = -0.1 * move - 0.31 * landing
+    }
+    if (prepare) {
+      // Brace at the hips, bring the casting shoulder through and open the
+      // free hand to balance. A half-cancel leads straight back to guard.
+      const braceLoad = cast.zipPending ? 0.25 : heavy ? 0.19 : 0.13
+      h -= arming * braceLoad
+      twist += (k === 3 ? -0.38 : -0.51) * stretch + 0.24 * arming
+      side += 0.12 * stretch
+      hipTilt += arming * (cast.zipPending ? 0.32 : 0.12)
+      leanX += cast.zipPending ? 0.32 * stretch : -0.17 * stretch
+      eyes -= cast.zipPending ? 0.04 : 0.22 * stretch
+      if (reel) {
+        hipTilt -= 0.13 * reel
+        leanX += 0.19 * arming
+      }
+      if (air && dive) {
+        hipTilt *= 1 - stretch * 0.96
+        leanX *= 1 - stretch * 0.82
+      }
+    }
+    if (flight) {
+      // A directional zip is a low burst. Leave the trailing leg extended
+      // and drive the knee, keeping the eyes above the line of travel.
+      h += (0.84 - h) * flight
+      hipTilt += (0.47 - hipTilt) * flight
+      leanX += 0.27 * flight
+      twist += 0.24 * flight
+      hipForward += 0.12 * flight
+      eyes -= 0.37 * flight
     }
     if (hit && !down && !grabbed) {
       const recoil = 0.4 + 0.6 * unit((p.stun || 0) * 6)
@@ -255,7 +326,15 @@ export function traversal(k, body, bones, sides, baseHeight) {
       if (attack.a === 8) hipOffset -= attack.side * attack.drive * 0.19
     }
     const ease =
-      reset || vault || attack || hang || riding || gripping || grabbed
+      reset ||
+      vault ||
+      attack ||
+      hang ||
+      riding ||
+      gripping ||
+      grabbed ||
+      prepare ||
+      flight
         ? 1
         : 1 - exp(-dt * 26)
     vertical += (h - vertical) * ease
@@ -286,8 +365,9 @@ export function traversal(k, body, bones, sides, baseHeight) {
         shoulderQ.multiply(joint.quaternion)
       }
       const clavicle = arm.parent
-      const held = s > 0 ? p.rope : p.secondary
-      const reachUp = hang || held || climb
+      const held = s > 0 && p.rope
+      const casting = s > 0 && k !== 3 && (prepare || flight)
+      const reachUp = hang || held || climb || casting
       clavicle.rotation.set(
         0,
         attack?.side === s ? -s * attack.drive * 0.21 : 0,
@@ -424,8 +504,7 @@ export function traversal(k, body, bones, sides, baseHeight) {
           ),
           move,
         )
-        hand.y -= landing * 0.39 + power * 0.16
-        hand.z -= power * 0.54
+        hand.y -= landing * 0.39
       }
       if (vault) {
         const f = vault.phase
@@ -440,6 +519,51 @@ export function traversal(k, body, bones, sides, baseHeight) {
         )
         toe = load * 0.68
         knee = s * 0.98
+      }
+      if (prepare || flight) {
+        if (casting) {
+          // Keep the wrist aimed at the captured point, even when the
+          // player has already turned to look for their next landing.
+          if (cast.anchor)
+            localPoint(aim, body, cast.anchor).sub(shoulder).normalize()
+          else {
+            const delta = PI - (p.travelYaw ?? p.yaw ?? 0) - root.rotation.y
+            aim
+              .set(
+                sin(delta),
+                cast.zipPending || flight ? 0.06 : 0.48,
+                cos(delta),
+              )
+              .normalize()
+          }
+          const extension = flight ? 0.25 + 0.32 * zip : 0.24 + 0.36 * stretch
+          aim.multiplyScalar(extension).add(shoulder)
+          hand.lerp(aim, flight || unit(prepare * 3.5))
+          curl = flight ? 0.93 : reel ? 0.72 : 0.12
+        } else {
+          hand.lerp(
+            aim.set(
+              s * (k === 3 ? 0.79 : 0.56),
+              1.24 + 0.17 * stretch,
+              (k === 3 && s > 0 ? 0.41 : -0.43) - flight * 0.22,
+            ),
+            flight || smooth(prepare * 1.6),
+          )
+          curl = 0.16
+        }
+        if (k === 3 && prepare && !flight) {
+          ankle.lerp(
+            aim.set(s * 0.27, 0.108, s * 0.126 + 0.04),
+            smooth(prepare),
+          )
+        }
+        if (flight && !p.ground) {
+          ankle.lerp(
+            aim.set(s * 0.24, s > 0 ? 0.59 : 0.32, s > 0 ? 0.49 : -0.81),
+            flight,
+          )
+          toe += ((s > 0 ? 0.29 : 1.15) - toe) * flight
+        }
       }
       if (hit && !down && !grabbed) hand.set(s * 0.73, 1.25, -0.21)
       if (attack) {
@@ -472,7 +596,7 @@ export function traversal(k, body, bones, sides, baseHeight) {
           .add(shoulder)
         curl = 0.93
       }
-      if (riding) {
+      if (riding || (k === 3 && flight)) {
         ankle.set(s * 0.27, 0.108, s * 0.126 + 0.04)
         toe = 0
         turnout = s * 0.34

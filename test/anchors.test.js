@@ -49,8 +49,8 @@ test('20 Midtown dive catches agree with the pre-cast surface and survive a held
     assert.ok(floor(target.x, target.z, 0.1) >= target.y)
     for (let frame = 0; frame < 8; frame++) {
       integrate(p, cast)
-      assert.deepEqual(point(p.rope), target)
-      assert.equal(p.casts, 1)
+      assert.deepEqual(point(frame < 4 ? p.pending : p.rope), target)
+      assert.equal(p.casts, frame < 4 ? 0 : 1)
       assert.ok(!p.diving)
     }
     assert.ok(p.vy > -15)
@@ -109,7 +109,7 @@ test('thin obstacles block a segment and symmetric targets do not depend on regi
   assert.equal(clear(p, hook), true)
 })
 
-test('a missed cast never fires on a later frame and a failed transfer preserves its original attachment', () => {
+test('a missed cast never fires on a later frame and a fresh hold connects after lifting', () => {
   const p = diver(0, 4650, 40, 4100)
   integrate(p, cast)
   assert.equal(p.rope, null)
@@ -119,12 +119,24 @@ test('a missed cast never fires on a later frame and a failed transfer preserves
     assert.equal(p.rope, null)
     integrate(p, { mask: 0, yaw: 0 })
     integrate(p, cast)
-    const a = point(p.rope)
-    integrate(p, { mask: 0, yaw: 0 })
-    integrate(p, { mask: key.Space, yaw: Math.PI })
-    integrate(p, { mask: 0, yaw: 0 })
-    assert.deepEqual(point(p.rope), a)
+    for (let t = 0; t < 4; t++) integrate(p, cast)
+    assert.ok(p.rope)
     assert.equal(p.casts, 1)
+  } finally {
+    remove()
+  }
+})
+test('a delayed dive recatch survives a touchdown at the foot of a tower', () => {
+  const remove = mountRegion({
+    buildings: [tower(4650, 4060, 65), tower(4650, 4100, 8)],
+  })
+  try {
+    for (const k of [0, 1, 2, 3]) {
+      const p = diver(k, 4650, 8.06, 4100)
+      for (let t = 0; t < 5; t++) integrate(p, cast)
+      assert.ok(p.rope || p.gliding)
+      assert.ok(!p.diving && p.y > 8)
+    }
   } finally {
     remove()
   }

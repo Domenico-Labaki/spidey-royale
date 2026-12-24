@@ -4,7 +4,7 @@ import { Group, PerspectiveCamera, Vector3 } from 'three'
 import { sampleAttack } from '../src/choreography.js'
 import { actionDuration, contactTime, heroes, routes } from '../src/fighters.js'
 import { skeletonFor, limbPairs } from '../src/anatomy.js'
-import { traversal } from '../src/traversal.js'
+import { sampleCast, traversal } from '../src/traversal.js'
 import { followCamera } from '../src/follow-camera.js'
 
 const point = (b) => b.getWorldPosition(new Vector3())
@@ -87,7 +87,7 @@ test('planted feet stay on the floor during grounded punches, even for different
   }
 })
 
-test('both hands reach the held ledge and both arms aim down their own lines', () => {
+test('both hands reach the held ledge and the lead arm follows a locked line', () => {
   for (const k of heroes.keys()) {
     const { animate, bones } = harness(k)
     const ledge = { x: 0, y: 1.09, z: 0.26 }
@@ -97,22 +97,89 @@ test('both hands reach the held ledge and both arms aim down their own lines', (
       assert.ok(Math.abs(pt.y - ledge.y) < 0.1, 'height ' + k + ' ' + pt.y)
       assert.ok(Math.abs(pt.z - ledge.z) < 0.1, 'depth ' + k + ' ' + pt.z)
     }
-    const rope = { x: 14, y: 25, z: 19 },
-      secondary = { x: -10, y: 27, z: -9 }
-    animate({ ...ready, k, ground: false, rope, secondary, braking: true }, 1)
-    for (const [socket, anchor] of [
-      ['l', rope],
-      ['r', secondary],
-    ]) {
-      const arm = point(bones['upperarm_' + socket])
-      const hand = point(bones['hand_' + socket])
+    if (k === 3) continue
+    const rope = { x: 14, y: 25, z: 19 }
+    animate({ ...ready, k, ground: false, rope }, 1)
+    const arm = point(bones.upperarm_l)
+    const hand = point(bones.hand_l)
+    assert.ok(
+      hand
+        .sub(arm)
+        .normalize()
+        .dot(new Vector3().copy(rope).sub(arm).normalize()) > 0.998,
+    )
+  }
+})
+
+test('cast grows toward its captured point and never locks a tick early', () => {
+  const frame = {},
+    pending = { x: 14, y: 22, z: 8 }
+  for (let tick = 1; tick <= 4; tick++) {
+    const p = Object.freeze({ ...ready, travelTicks: tick, pending })
+    sampleCast(p, frame, tick / 30)
+    assert.equal(frame.anchor, pending)
+    assert.equal(frame.fraction, tick / 5)
+    sampleCast(p, frame, (tick + 0.5) / 30)
+    assert.ok(frame.fraction > tick / 5 && frame.fraction < (tick + 1) / 5)
+  }
+  sampleCast({ ...ready, rope: pending }, frame, 5 / 30)
+  assert.equal(frame.fraction, 1)
+  assert.equal(frame.anchor, pending)
+  assert.equal(frame.draw, 0)
+})
+
+test('a queued relaunch waits until the canceled strand has reeled back', () => {
+  const frame = {},
+    pending = { x: -6, y: 21, z: 5 }
+  const retract = { x: 18, y: 11, z: 9, fraction: 0.4 }
+  for (let tick = 3; tick > 0; tick--) {
+    const p = {
+      ...ready,
+      pending,
+      retractTicks: tick,
+      retract,
+      castQueued: true,
+    }
+    sampleCast(p, frame, (3 - tick) / 30)
+    assert.equal(frame.anchor, retract)
+    assert.equal(frame.draw, 0)
+    assert.ok(Math.abs(frame.fraction - (0.4 * tick) / 3) < 1e-6)
+  }
+  sampleCast({ ...ready, pending, travelTicks: 1 }, frame, 0.1)
+  assert.equal(frame.anchor, pending)
+  assert.equal(frame.fraction, 0.2)
+  assert.equal(sampleCast(ready, frame, 0.2).fraction, 0)
+})
+
+test('wind-up points to the frozen anchor and a directional zip flies low', () => {
+  for (const k of heroes.keys()) {
+    const { animate, bones } = harness(k)
+    const p = {
+      ...ready,
+      k,
+      travelYaw: Math.PI,
+      pending: k === 3 ? null : { x: 10, y: 13, z: 20 },
+    }
+    animate({ ...p, travelTicks: 1 }, 0)
+    const prep = point(bones.hand_l)
+    animate({ ...p, travelTicks: 4 }, 0.1)
+    const firing = point(bones.hand_l)
+    assert.ok(firing.distanceTo(prep) > 0.06)
+    if (k !== 3) {
+      const arm = point(bones.upperarm_l)
       assert.ok(
-        hand
+        firing
           .sub(arm)
           .normalize()
-          .dot(new Vector3().copy(anchor).sub(arm).normalize()) > 0.998,
+          .dot(new Vector3().copy(p.pending).sub(arm).normalize()) > 0.998,
       )
     }
+    animate({ ...p, ground: false, zipTicks: 8, vz: 15 }, 0.14)
+    const high = point(bones.head)
+    assert.ok(high.z > 0.16)
+    assert.ok(high.y < 0.88)
+    assert.equal(sampleCast({ ...p, zipTicks: 8 }).anchor, p.pending)
+    assert.equal(sampleCast({ ...p, pending: null, zipTicks: 8 }).anchor, null)
   }
 })
 
@@ -210,4 +277,16 @@ test('vault releases the two handholds in sequence, then settles into a ground s
   root.position.set(0, edge.y, 0.73)
   animate(ready, 0.22)
   assert.ok(point(bones.foot_l).y < edge.y + 0.1)
+})
+
+test('a canceled glider deployment folds back from its visible width without an anchor', () => {
+  const p = { ...ready, k: 3, pending: null }
+  const frame = sampleCast({ ...p, travelTicks: 2 })
+  const partial = frame.fraction
+  for (let tick = 3; tick > 0; tick--) {
+    sampleCast({ ...p, retractTicks: tick }, frame, (4 - tick) / 30)
+    assert.ok(!frame.anchor)
+    assert.equal(frame.fraction, partial * (tick / 3))
+  }
+  assert.equal(sampleCast({ ...p, gliding: true }).fraction, 1)
 })

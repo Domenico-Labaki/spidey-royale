@@ -83,14 +83,14 @@ try {
       await b.getByText('Victory', { exact: true }).waitFor()
     } else {
       await a.keyboard.down('w')
-      await a.keyboard.press('Space')
-      await until(() => p.casts > 0, 'server cast')
+      await a.keyboard.down('Space')
+      await until(() => p.casts > 0 && p.rope, 'server latch')
       const n = p.casts
       await sleep(240)
       assert.equal(p.casts, n)
       assert.ok(p.rope)
-      await a.keyboard.press('Shift')
-      await until(() => !p.rope, 'release')
+      await a.keyboard.up('Space')
+      await until(() => !p.rope && !(p.held & 16), 'Space release')
       await a.keyboard.up('w')
       const spot = { x: q.x, y: q.y, z: q.z }
       Object.assign(p, spot, {
@@ -121,7 +121,7 @@ try {
       'PASS',
       fill
         ? 'filled room, spectator switch and winner'
-        : 'duel, tap, release, one held strike and double knockout',
+        : 'duel, sustained cast, release, one held strike and double knockout',
     )
   }
   assert.equal(scores, 2)

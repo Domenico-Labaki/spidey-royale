@@ -35,7 +35,7 @@ try {
     await page.locator('#alive').waitFor()
   }
   const travel = async () => {
-    await press('g')
+    await press('k')
     await page.locator('#zoomMap').waitFor()
     await press('5')
     await page.locator('dialog').waitFor({ state: 'hidden' })
@@ -47,18 +47,20 @@ try {
   await page.click('[data-go=help]')
   assert.match(await page.innerText('#content'), /Turn and tilt the camera/)
   await page.click('[data-preset=mnb]')
-  await page.click('[data-bind=use]')
+  await page.click('[data-bind=utility]')
   await press('w')
   assert.match(await page.innerText('#keyNote'), /letter other/)
-  await press('l')
-  assert.equal(await page.innerText('[data-bind=use] kbd'), 'L')
-  assert.equal(await page.innerText('[data-bind=moves] kbd'), 'E')
+  await press('j')
+  assert.equal(await page.innerText('[data-bind=utility] kbd'), 'J')
+  assert.equal(await page.innerText('[data-bind=mobility] kbd'), 'K')
   await page.click('[data-preset=mnb]')
   await press('Escape')
   await roam()
   for (const key of ['m', 'n', 'b']) await press(key)
   assert.equal(await page.locator('dialog').isVisible(), false)
-  await press('l')
+  await page.keyboard.down('k')
+  await press('b')
+  await page.keyboard.up('k')
   assert.equal(await page.locator('#content .row').count(), routes(0).length)
   assert.match(await page.innerText('#content'), /Launch and pursue/i)
   for (let k = 0; k < 4; k++) {
@@ -66,7 +68,32 @@ try {
     assert.equal(await page.locator('.moveRow').count(), 36)
     assert.match(await page.innerText('#content'), /Timed dodge/i)
   }
-  await press('l')
+  await page.keyboard.down('k')
+  await press('b')
+  await page.keyboard.up('k')
+  assert.equal(await page.locator('dialog').isVisible(), false)
+  await page.keyboard.down('k')
+  for (const key of ['m', 'n', 'j']) await press(key)
+  await page.keyboard.up('k')
+  assert.equal(await page.locator('dialog').isVisible(), false)
+  await page.keyboard.down('Space')
+  await page.waitForFunction(() =>
+    document.getElementById('hint').innerText.toLowerCase().includes('brake'),
+  )
+  await page.keyboard.up('Space')
+  await page.waitForFunction(
+    () =>
+      !document
+        .getElementById('hint')
+        .innerText.toLowerCase()
+        .includes('brake'),
+  )
+  await page.keyboard.down('Shift')
+  await press('Space')
+  await page.keyboard.up('Shift')
+  await page.waitForFunction(() =>
+    document.getElementById('ability').textContent.includes('Zip'),
+  )
   await travel()
   await context.setOffline(true)
   await open()

@@ -68,11 +68,17 @@ export function initialMotion() {
     held: 0,
     casts: 0,
     rope: null,
-    secondary: null,
+    retract: null,
+    retractTicks: 0,
+    castQueued: false,
+    zipPending: false,
+    zipTicks: 0,
+    zipCooldown: 0,
+    jumpTicks: 0,
     pending: null,
     travelTicks: 0,
     travelYaw: 0,
-    charge: 0,
+
     lift: liftTicks,
     ledge: null,
     preventGrab: false,
@@ -90,16 +96,26 @@ export function initialMotion() {
 }
 const near = (a, b, amount) => a + clamp(b - a, -amount, amount)
 const span = (a, b) => hypot(a.x - b.x, a.y - b.y, a.z - b.z)
+export const castTicks = 5,
+  retractionTicks = 3
 function endGesture(p) {
-  p.travelTicks = 0
-  p.secondary = p.pending = null
-  p.braking = false
+  p.travelTicks = p.zipTicks = 0
+  p.pending = p.rope = null
+  p.braking = p.gliding = p.zipPending = p.castQueued = false
+  p.bank = 0
+}
+function retract(p) {
+  const a = p.rope || p.pending
+  const fraction = p.travelTicks ? p.travelTicks / castTicks : 1
+  p.retract = a ? { x: a.x, y: a.y, z: a.z, fraction } : null
+  p.retractTicks = retractionTicks
+  endGesture(p)
 }
 export function detach(p) {
   if (p.ledge || p.climbing) p.preventGrab = true
-  p.rope = p.ledge = null
-  p.gliding = p.climbing = p.diving = p.wallRun = false
-  p.charge = p.bank = 0
+  p.ledge = p.retract = null
+  p.retractTicks = p.jumpTicks = 0
+  p.climbing = p.diving = p.wallRun = false
   endGesture(p)
 }
 function approach(p, x, z, amount) {
@@ -240,9 +256,7 @@ function vault(p) {
 }
 
 function climb(p, c, up, side, mask, style) {
-  const charge = p.charge
   detach(p)
-  p.charge = charge
   p.yaw = atan2(-c.nx, c.nz)
   p.climbing = p.wall = true
   p.ground = p.swimming = p.preventGrab = false
@@ -333,7 +347,7 @@ function move(p, dx, dz, mask, style) {
     x = sx + rx * (stop?.t ?? 1)
     z = sz + rz * (stop?.t ?? 1)
     if (stop) p.vx = p.vz = 0
-    if (p.rope || p.gliding) detach(p)
+    if (p.rope || p.gliding || p.zipTicks) retract(p)
     if (normal < -4) {
       y = min(y, p.y)
       p.vy = min(0, p.vy)
@@ -380,7 +394,9 @@ function move(p, dx, dz, mask, style) {
       // straight off the roof if the player keeps pressing forward.
       limit(p, p.k === 1 ? 2.8 : 4)
     }
-    if (p.rope || p.gliding || p.diving) detach(p)
+    p.jumpTicks = 0
+    if (p.rope || p.gliding || p.zipTicks) retract(p)
+    p.diving = false
   } else if (!ground && y <= waterline + 0.01) {
     if (!p.swimming) {
       detach(p)
@@ -403,6 +419,9 @@ function move(p, dx, dz, mask, style) {
   }
   if (
     !p.preventGrab &&
+    !p.travelTicks &&
+    !p.castQueued &&
+    !p.zipTicks &&
     !p.diving &&
     dx * lip.nx + dz * lip.nz < -0.53 &&
     lip.h > p.y + 0.08 &&
@@ -413,105 +432,139 @@ function move(p, dx, dz, mask, style) {
     hang(p, lip)
 }
 
-// Travel presses are edges. There is no armed auto-cast when a miss later
-// comes within range. The second press captures its own view immediately.
-function latch(p, a, yaw, style) {
-  const takeoff = p.ground || p.swimming
-  if (p.k !== 3 && !a) {
+// A cast locks the surface and input heading at press time. A second
+// press during retrieval may reserve the next cast, never shorten either
+// animation. A zip, unlike a sustained line, commits even on a brief tap.
+function queueCast(p, mask, yaw, pitch, zip) {
+  const right = Number(!!(mask & key.D)) - Number(!!(mask & key.A))
+  const forward = Number(!!(mask & key.W)) - Number(!!(mask & key.S))
+  const angle = yaw + (zip ? atan2(right, forward) : right * 0.4)
+  const a = p.k === 3 ? null : chooseAnchor(p, angle, 0, pitch)
+  if (!zip && !a && p.k !== 3) {
     p.miss = 0.24
     return
   }
-  const first = !p.gliding && !p.rope
-  if (p.ledge) p.preventGrab = true
+  if (p.ledge || p.climbing) p.preventGrab = true
   p.ledge = null
-  p.wall = p.ground = p.swimming = p.climbing = p.wallRun = p.diving = false
+  p.climbing = p.wallRun = false
+  p.jumpTicks = 0
+  if (zip) p.vy = min(0, p.vy)
+  p.travelYaw = angle
+  p.pending = a
+  p.zipPending = zip
+  p.castQueued = !!p.retractTicks
+  p.travelTicks = p.castQueued ? 0 : 1
   p.miss = 0
+}
+
+function connect(p, style, speed) {
+  const a = p.pending,
+    yaw = p.travelYaw
+  const valid =
+    a && span(p, a) <= castReach + 0.01 && a.y > p.y + 0.1 && clear(p, a)
+  const zip = p.zipPending
+  const takeoff = p.ground || p.swimming
+  endGesture(p)
+  if (!valid && !zip && p.k !== 3) {
+    p.miss = 0.24
+    return
+  }
+  p.ground = p.wall = p.swimming = p.diving = false
+  p.casts++
+  if (zip) {
+    p.pending = valid ? a : null
+    p.zipTicks = 8
+    p.zipCooldown = 22
+    p.yaw = yaw
+    const pace = (p.k === 1 ? 24 : p.k === 2 ? 20 : 22) * speed
+    p.vx = sin(yaw) * pace
+    p.vz = -cos(yaw) * pace
+    p.vy = 8
+    return
+  }
   if (p.k === 3) {
     p.gliding = true
     p.yaw = yaw
-    if (!first) {
-      const speed = hypot(p.vx, p.vz)
-      p.vx = sin(yaw) * speed
-      p.vz = -cos(yaw) * speed
-    }
   } else p.rope = { ...a, len: span(p, a), age: 0 }
-  ++p.casts
   if (takeoff) {
     p.vy = style.leap
     if (hypot(p.vx, p.vz) < 6) {
       p.vx = sin(yaw) * 8
       p.vz = -cos(yaw) * 8
     }
-  } else if (first) p.vy = max(-0.8, p.vy)
+  } else p.vy = max(-0.8, p.vy)
 }
-function cast(p, mask, tap, release, yaw, pitch, side, style) {
-  if (tap & key.Shift) endGesture(p)
-  else if (tap & key.Space) {
-    const a = p.k === 3 ? null : chooseAnchor(p, yaw, side, pitch)
-    if (p.rope || p.gliding) {
-      p.pending = a
-      p.travelYaw = yaw + side * 0.4
-      p.travelTicks = 1
-    } else latch(p, a, yaw + side * 0.4, style)
-  }
-  if (!p.travelTicks) return
-  if (release & key.Space) {
-    if (!p.braking) {
-      const a = p.pending
-      const valid =
-        a && span(p, a) <= castReach + 0.01 && a.y > p.y + 1 && clear(p, a)
-      latch(p, valid ? a : null, p.travelYaw, style)
-    }
-    endGesture(p)
-  } else if (mask & key.Space) {
-    if (!(tap & key.Space)) p.travelTicks = min(5, p.travelTicks + 1)
-    if (p.travelTicks === 5) {
-      p.braking = true
-      if (p.pending && clear(p, p.pending)) p.secondary = p.pending
-      p.pending = null
-    }
-  }
-}
-// A queued recovery on the last tick of shared stun casts after contact.
-// No extra physics step or second press is introduced.
-export function resumeTravel(p, { yaw, pitch, mask }) {
-  const side = Number(!!(mask & key.D)) - Number(!!(mask & key.A))
-  cast(p, mask, key.Space, key.Space, yaw, pitch, side, styles[p.k])
+
+export function resumeTravel(p, { yaw, pitch = 0, mask }) {
+  if (mask & key.Space) queueCast(p, mask, yaw, pitch, false)
 }
 function jump(p, style, dx, dz) {
   if (p.ledge) {
     vault(p)
     return
   }
-  const strength = p.charge
-  if (p.rope || p.gliding) {
-    const r = p.rope
-    // The launch consumes the energy built up while charging. A rapid
-    // tap keeps the current tangent and cannot pump free vertical speed.
-    let launch = max(0, strength - 0.05) * min(1, (r?.age ?? 1) * 3)
-    if (p.gliding) {
-      // A charged dismount uses the same lift as powered climb. A full
-      // dismount consumes two seconds of thrust, even on immediate remount.
-      launch = min(launch, p.lift / 60)
-      p.lift = max(0, p.lift - Math.round(launch * 60))
-    }
-    const speed = hypot(p.vx, p.vz)
-    p.vy = min(25, p.vy + launch * min(14, 4 + speed * 0.5))
-    if (speed > 0.1) {
-      p.vx += (launch * 3 * p.vx) / speed
-      p.vz += (launch * 3 * p.vz) / speed
-    }
-  } else if (p.climbing || (p.wall && !p.ground)) {
-    p.vx = -sin(p.yaw) * (7 + strength * 3)
-    p.vz = cos(p.yaw) * (7 + strength * 3)
-    p.vy = style.leap + strength * 4
+  if (p.climbing || (p.wall && !p.ground)) {
+    const c = contact(p, 0, 0, 0, 0.48)
+    if (!c) return
+    p.vx = c.nx * 8
+    p.vz = c.nz * 8
     p.preventGrab = true
   } else if (p.ground || p.swimming) {
-    p.vy = style.leap + strength * 8
     approach(p, dx * style.run, dz * style.run, 4)
   } else return
   detach(p)
-  p.wall = p.ground = p.swimming = false
+  p.vy = style.leap
+  p.jumpTicks = 12
+  p.ground = p.wall = p.swimming = false
+}
+
+function travel(p, mask, tap, release, yaw, pitch, style, speed, dx, dz) {
+  if (p.retractTicks && !--p.retractTicks) p.retract = null
+  if (p.zipTicks && !--p.zipTicks) retract(p)
+  const held = mask | tap
+  const chord =
+    !!(tap & (key.Shift | key.Space)) && held & key.Space && held & key.Shift
+  // A new hold during the burst reserves a normal cast. Let the zip
+  // retract first but keep its momentum and the fresh aim.
+  if (p.zipTicks && !chord && tap & key.Space && mask & key.Space) retract(p)
+  if (chord && !p.zipPending && !p.zipCooldown) {
+    if (p.rope || p.gliding || p.travelTicks) retract(p)
+    queueCast(p, mask, yaw, pitch, true)
+  } else if (!p.zipTicks && !p.zipPending) {
+    if (
+      tap & key.Space &&
+      !chord &&
+      !p.rope &&
+      !p.gliding &&
+      !p.travelTicks &&
+      !p.castQueued
+    )
+      queueCast(p, mask, yaw, pitch, false)
+    else if (tap & key.Shift && !chord) jump(p, style, dx, dz)
+    else if (
+      mask & key.Space &&
+      !(release & key.Space) &&
+      p.travelTicks &&
+      ++p.travelTicks >= castTicks
+    )
+      connect(p, style, speed)
+  } else if (p.zipPending && p.travelTicks && ++p.travelTicks >= castTicks)
+    connect(p, style, speed)
+  if (
+    !p.zipPending &&
+    !p.zipTicks &&
+    (!(mask & key.Space) || release & key.Space)
+  ) {
+    if (p.castQueued) endGesture(p)
+    else if (p.rope || p.gliding || p.travelTicks) retract(p)
+  }
+  if (p.castQueued && !p.retractTicks) {
+    p.castQueued = false
+    p.travelTicks = 1
+  }
+  if (!(mask & key.Shift) || release & key.Shift) p.jumpTicks = 0
+  else if (p.jumpTicks && !(tap & key.Shift)) --p.jumpTicks
+  p.braking = !!((p.rope || p.gliding) && mask & key.S)
 }
 
 function ride(p, style, dx, dz, forward, mask, speed) {
@@ -551,17 +604,6 @@ function swing(p, style, dx, dz, forward, mask, speed) {
     speed
   if (brake) {
     approach(p, 0, 0, step * style.brake)
-    if (p.secondary) {
-      const b = p.secondary
-      const length = max(1, span(p, b))
-      const radial =
-        (p.vx * (p.x - b.x) + p.vy * (p.y - b.y) + p.vz * (p.z - b.z)) / length
-      if (radial > 0) {
-        p.vx += ((b.x - p.x) * radial) / length
-        p.vz += ((b.z - p.z) * radial) / length
-        p.vy += ((b.y - p.y) * radial) / length
-      }
-    }
   } else {
     // Tangential steering and the powered reel are independent. A slack
     // line cannot influence speed other than taking up that slack.
@@ -609,9 +651,9 @@ export function integrate(p, input = {}) {
     return
   }
   if (input.cancel || p.stun > 0 || p.grippedBy >= 0) {
-    p.charge = 0
-    endGesture(p)
+    detach(p)
   }
+  if (p.zipCooldown) --p.zipCooldown
   if (p.grippedBy >= 0) return
   p.miss = max(0, (p.miss || 0) - step)
   const canAct = !input.cancel && !p.stun && !(p.grip >= 0)
@@ -627,15 +669,12 @@ export function integrate(p, input = {}) {
   // Mounting again never replenishes lift. A coast still works on an empty
   // board, with a shallow sink until a landing or water entry.
   if (p.k === 3 && (p.ground || p.swimming)) p.lift = liftTicks
-  if (canAct) {
-    cast(p, mask, tap, release, yaw, input.pitch || 0, side, style)
-    if (tap & key.Shift) p.charge = 0.05
-    else if (mask & key.Shift && p.charge) p.charge = min(1, p.charge + 0.05)
-    if (release & key.Shift && p.charge) {
-      jump(p, style, dx, dz)
-      p.charge = 0
-    }
-  }
+  if (canAct)
+    travel(p, mask, tap, release, yaw, input.pitch || 0, style, speed, dx, dz)
+  const casting = p.travelTicks || p.castQueued
+  // Arrest a dive as soon as a valid surface is selected, including during
+  // retrieval. No positive velocity or rope tension until connection.
+  if (casting && p.vy < 0) p.vy = max(p.vy, -0.8)
   if (p.ledge) {
     if (dx * sin(p.yaw) - dz * cos(p.yaw) < -0.5) {
       const out = p.yaw
@@ -644,7 +683,13 @@ export function integrate(p, input = {}) {
       p.vz = cos(out) * 2
     } else return
   }
-  if ((active & key.Climb || p.preventGrab) && !p.rope && !p.gliding) {
+  if (
+    (active & key.Climb || p.preventGrab) &&
+    !casting &&
+    !p.zipTicks &&
+    !p.rope &&
+    !p.gliding
+  ) {
     const c = contact(p, 0, 0, 0, 0.48)
     if (!c) p.preventGrab = false
     else if (
@@ -659,15 +704,24 @@ export function integrate(p, input = {}) {
   const locked = p.lock > 0 || p.stun > 0 || p.grip >= 0
   p.diving =
     !!(active & key.Ctrl) &&
+    !casting &&
+    !p.zipTicks &&
     !p.rope &&
     !p.ground &&
-    (!p.gliding || (!(tap & key.Space) && (p.diving || !!(tap & key.Ctrl))))
+    (!p.gliding || p.diving || !!(tap & key.Ctrl))
   if (!p.gliding && ((!p.ground && !p.swimming) || p.vy > 0)) {
-    p.vy = max(-60, p.vy - step * gravity * (p.diving ? 2.3 : 1))
+    p.vy = max(
+      -60,
+      p.vy -
+        step * gravity * (p.diving ? 2.3 : p.jumpTicks && p.vy > 0 ? 0.61 : 1),
+    )
   }
   if (p.gliding) ride(p, style, dx, dz, forward, active, speed)
   else if (p.rope) swing(p, style, dx, dz, forward, active, speed)
-  else if (!locked) {
+  else if (p.zipTicks) {
+    p.vx *= 0.987
+    p.vz *= 0.987
+  } else if (!locked) {
     if (p.ground || p.swimming) {
       const pace =
         (p.swimming ? 5.5 : style.run * (active & key.Sprint ? 1.43 : 1)) *
@@ -689,6 +743,5 @@ export function integrate(p, input = {}) {
     p.yaw = atan2(p.vx, -p.vz)
   limit(p, 29)
   move(p, dx, dz, active, style)
-  if (p.rope && !clear(p, p.rope)) detach(p)
-  if (p.secondary && !clear(p, p.secondary)) p.secondary = null
+  if (p.rope && !clear(p, p.rope)) retract(p)
 }

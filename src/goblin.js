@@ -1048,25 +1048,33 @@ export function equipGoblin(bones, root, detail) {
   const mount = new T.Group()
   mount.add(deck, exhaust)
   root.add(mount)
-  return (p, t, menu) => {
+  return (p, t, menu, cast) => {
     pumpkin.visible = menu || (!!p.gliding && !p.action) || p.action === 6
-    mount.visible = menu || !!(p.gliding && !p.swimming && !p.climbing)
+    const open = menu || p.gliding || cast?.zip ? 1 : cast?.fraction || 0
+    mount.visible =
+      open > 0 && !p.swimming && !p.climbing && !p.ledge && !p.stun
     if (mount.visible) {
       // During play the animated body and both feet bank in deck space.
       // The mount must stay fixed in that space while the rider crouches.
+      const folded = 1 - open
+      mount.scale.set(1 - 0.84 * folded, 1, 1)
       if (menu) {
         mount.position.set(-0.071, bones.pelvis.position.y - 0.951, 0.211)
         mount.rotation.set(0.092, -0.34, 0.012 * sin(t * 3.2))
       } else {
-        mount.position.set(0, 0.012, 0.04)
-        mount.rotation.set(0, 0, 0)
+        mount.position.set(
+          0,
+          0.012 - (p.ground ? 0 : 0.26 * folded),
+          0.04 - 0.95 * folded,
+        )
+        mount.rotation.set(p.ground ? 0 : -0.32 * folded, 0, 0)
       }
       exhaust.scale.z =
         0.001 *
         (0.85 +
           0.17 * sin(41 * t) +
           0.08 * sin(83 * t) +
-          (p.gliding ? 0.86 : 0))
+          (p.gliding ? 0.86 : 1.35 * (cast?.zip || 0)))
     }
     pumpkin.rotation.set(0.55, t * 1.1, -0.27)
   }

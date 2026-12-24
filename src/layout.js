@@ -1,37 +1,36 @@
-export const mnb = {
+// Five remappable letters. Derived actions follow the chosen letters so
+// neither a preset change nor a custom layout can leave a stale shortcut.
+export const mnb = Object.freeze({
   strike: 'M',
   launch: 'N',
   dodge: 'B',
-  use: 'E',
-  climb: 'F',
-  dive: 'V',
-  sprint: 'Q',
-  power: 'R',
-  map: 'G',
-  moves: 'L',
-  track: 'T',
-}
-export const classic = {
-  ...mnb,
+  mobility: 'J',
+  utility: 'K',
+})
+export const classic = Object.freeze({
   strike: 'J',
   launch: 'K',
   dodge: 'L',
-  map: 'M',
-  moves: 'B',
-}
+  mobility: 'M',
+  utility: 'B',
+})
 export const presets = { mnb, classic }
 export const actions = {
   strike: 'Strike',
   launch: 'Technique',
   dodge: 'Dodge',
-  climb: 'Climb',
-  dive: 'Dive',
-  sprint: 'Boost',
-  use: 'Interact',
-  power: 'Power',
-  map: 'City map',
-  moves: 'Move list',
-  track: 'Next objective',
+  mobility: 'Move skill',
+  utility: 'Map / combos',
+}
+export function shortcuts(layout) {
+  const chord = (key) => layout.utility + ' + ' + layout[key]
+  return {
+    map: layout.utility,
+    use: chord('strike'),
+    power: chord('launch'),
+    moves: chord('dodge'),
+    track: chord('mobility'),
+  }
 }
 const valid = (k) =>
   typeof k === 'string' && /^[A-Z]$/.test(k) && !'WASD'.includes(k)
@@ -46,26 +45,20 @@ export function rebind(current, action, key) {
 export function savedLayout(json) {
   try {
     const data = JSON.parse(json)
-    const keys = Object.keys(actions).filter((a) => data[a] !== undefined)
+    if (!data || typeof data !== 'object') return mnb
+    const compact = 'utility' in data || 'mobility' in data
+    const keys = compact
+      ? Object.keys(actions)
+      : ['strike', 'launch', 'dodge'].filter((a) => data[a] != null)
+    if (!compact && (keys.length < 2 || !data.use || !data.map)) return mnb
     const letters = keys.map((a) => data[a])
-    if (
-      keys.length < 6 ||
-      !letters.every(valid) ||
-      new Set(letters).size !== keys.length
-    )
+    if (!letters.every(valid) || new Set(letters).size !== keys.length)
       return mnb
-    // Preserve old custom bindings, migrating the two built-in six-key layouts.
-    if (
-      !data.dodge &&
-      data.strike === 'M' &&
-      data.launch === 'N' &&
-      data.use === 'B' &&
-      data.map === 'G' &&
-      data.moves === 'L' &&
-      data.track === 'T'
-    )
-      return mnb
-    return keys.reduce((layout, a) => rebind(layout, a, data[a]), { ...mnb })
+    // Preserve combat muscle memory from the two older, longer layouts.
+    const base = data.strike === 'J' && data.launch === 'K' ? classic : mnb
+    return keys.reduce((layout, key) => rebind(layout, key, data[key]), {
+      ...base,
+    })
   } catch {
     return mnb
   }

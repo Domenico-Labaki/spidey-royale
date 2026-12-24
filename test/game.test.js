@@ -407,7 +407,7 @@ test('crew strikes cannot restart a shared stun deadline and one buffered cast s
     const initialHp = q.hp
     while (g.tick < deadline) {
       const orders = []
-      if (g.tick === 3) orders[q.id] = tap(buttons.Space)
+      if (g.tick >= 3) orders[q.id] = { mask: buttons.Space, yaw: 0 }
       if (g.tick % 4 === 0) hit(crew[(g.tick / 4) % 2])
       g.step(orders)
       if (g.tick < deadline) {
@@ -417,6 +417,13 @@ test('crew strikes cannot restart a shared stun deadline and one buffered cast s
     }
     assert.ok(q.hp < initialHp)
     assert.equal(q.stun, 0)
+    assert.equal(q.casts, 0)
+    assert.equal(q.travelTicks, 1)
+    for (let i = 0; i < 4; i++) {
+      const orders = []
+      orders[q.id] = { mask: buttons.Space, yaw: 0 }
+      g.step(orders)
+    }
     assert.equal(q.casts, 1)
     assert.ok(q.rope)
     wait(g, 5)

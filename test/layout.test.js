@@ -1,6 +1,13 @@
 import { test } from 'node:test'
 import assert from 'node:assert/strict'
-import { actions, classic, mnb, rebind, savedLayout } from '../src/layout.js'
+import {
+  actions,
+  classic,
+  mnb,
+  rebind,
+  savedLayout,
+  shortcuts,
+} from '../src/layout.js'
 import {
   keyboard,
   moveKeys,
@@ -51,7 +58,10 @@ test('saved layouts migrate old presets and avoid conflicts', () => {
         Object.keys(actions).length,
       )
     }
-    assert.equal(rebind(preset, 'use', preset.moves).moves, preset.use)
+    assert.equal(
+      rebind(preset, 'mobility', preset.utility).utility,
+      preset.mobility,
+    )
     for (let i = 0; i < 4; i++)
       for (const row of routes(i)) {
         for (const device of ['keyboard', 'pad', 'touch']) {
@@ -83,4 +93,75 @@ test('two rapid press/release cycles keep their own camera angles and a cancel c
   q.reset()
   assert.ok(q.sample(0, 0, 0).cancel)
   assert.equal(q.sample(0, 0, 0).tap, 0)
+})
+
+test('five action letters preserve both presets and prior custom combat bindings', () => {
+  const old = {
+    strike: 'J',
+    launch: 'K',
+    dodge: 'L',
+    map: 'M',
+    use: 'E',
+    sprint: 'Q',
+    moves: 'B',
+  }
+  assert.deepEqual(savedLayout(JSON.stringify(old)), classic)
+  assert.equal(savedLayout(JSON.stringify({ ...old, strike: 'X' })).strike, 'X')
+  for (const layout of [mnb, classic, rebind(mnb, 'utility', 'P')]) {
+    const kb = keyboard(layout),
+      key = 'Key' + layout.utility
+    const accepted = [...'ABCDEFGHIJKLMNOPQRSTUVWXYZ'].filter(
+      (k) => kb.accepts('Key' + k) && !'WASD'.includes(k),
+    )
+    assert.equal(accepted.length, 5)
+    assert.equal(kb.down(key), 0)
+    kb.up(key)
+    assert.equal(kb.consumeUI(), 'map')
+    for (const [slot, expected] of [
+      ['strike', K.Use],
+      ['launch', K.R],
+      ['dodge', 'moves'],
+      ['mobility', 'track'],
+    ]) {
+      const letter = 'Key' + layout[slot]
+      kb.down(key)
+      assert.ok(kb.shortcutsHeld())
+      const bit = kb.down(letter)
+      if (typeof expected === 'number') assert.equal(bit, expected)
+      else assert.equal(kb.consumeUI(), expected)
+      assert.equal(kb.down(letter), 0)
+      kb.up(key)
+      assert.equal(kb.consumeUI(), '')
+      assert.equal(kb.mask(), bit)
+      assert.equal(kb.up(letter), bit)
+      assert.equal(kb.mask(), 0)
+    }
+    kb.down(key)
+    kb.reset()
+    kb.up(key)
+    assert.equal(kb.consumeUI(), '')
+    assert.equal(
+      shortcuts(layout).power,
+      layout.utility + ' + ' + layout.launch,
+    )
+  }
+})
+test('mobility is chosen on the press and cannot auto-climb on contact', () => {
+  const kb = keyboard()
+  const a = { ground: true }
+  assert.equal(kb.down('KeyJ', a), K.Sprint)
+  a.wall = true
+  assert.equal(kb.mask(), K.Sprint)
+  kb.up('KeyJ')
+  assert.equal(kb.down('KeyJ', a), K.Climb | K.Sprint)
+  kb.up('KeyJ')
+  for (const [state, expected] of [
+    [{ ground: false }, K.Ctrl],
+    [{ swimming: true }, K.Ctrl],
+    [{ rope: {} }, K.Sprint],
+    [{ gliding: true }, K.Sprint],
+  ]) {
+    assert.equal(kb.down('KeyJ', state), expected)
+    assert.equal(kb.up('KeyJ'), expected)
+  }
 })

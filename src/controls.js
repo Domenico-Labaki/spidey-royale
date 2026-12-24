@@ -24,6 +24,21 @@ export function moveKeys(code, device = 'keyboard', hero = 0, layout = mnb) {
   if (code.includes('d')) labels.push(keys.d + ' + ' + keys.N)
   return labels
 }
+// Choose the movement action on key-down. Holding a sprint through a
+// collision must not silently turn it into a climb or dive.
+function mobility(actor) {
+  if (actor?.climbing || actor?.wall) return K.Climb | K.Sprint
+  if (actor?.swimming) return K.Ctrl
+  if (
+    !actor ||
+    actor.ground ||
+    actor.rope ||
+    actor.gliding ||
+    actor.travelTicks
+  )
+    return K.Sprint
+  return K.Ctrl
+}
 export function keyboard(layout = mnb) {
   const table = {
     KeyW: K.W,
@@ -33,38 +48,68 @@ export function keyboard(layout = mnb) {
     Space: K.Space,
     ShiftLeft: K.Shift,
     ShiftRight: K.Shift,
+    ['Key' + layout.strike]: K.M,
+    ['Key' + layout.launch]: K.N,
+    ['Key' + layout.dodge]: K.B,
+    ['Key' + layout.mobility]: mobility,
   }
-  for (const [action, bit] of Object.entries({
-    strike: K.M,
-    launch: K.N,
-    dodge: K.B,
-    use: K.Use,
-    climb: K.Climb,
-    dive: K.Ctrl,
-    sprint: K.Sprint,
-    power: K.R,
-  }))
-    table['Key' + layout[action]] = bit
-  const down = new Set()
+  const modifier = 'Key' + layout.utility
+  const combos = {
+    ['Key' + layout.strike]: K.Use,
+    ['Key' + layout.launch]: K.R,
+    ['Key' + layout.dodge]: 'moves',
+    ['Key' + layout.mobility]: 'track',
+  }
+  const down = new Map()
+  let used = false,
+    ui = ''
   const mask = () => {
     let m = 0
-    for (const code of down) m |= table[code]
+    for (const bits of down.values()) m |= bits
     return m
   }
   return {
-    accepts: (code) => !!table[code],
-    reset: () => down.clear(),
+    accepts: (code) => code === modifier || Object.hasOwn(table, code),
+    reset() {
+      down.clear()
+      used = false
+      ui = ''
+    },
+    shortcutsHeld: () => down.has(modifier),
+    consumeUI() {
+      const action = ui
+      ui = ''
+      return action
+    },
     mask,
-    down(code) {
-      const bit = table[code]
-      if (!bit || down.has(code)) return 0
+    down(code, actor) {
+      if (down.has(code)) return 0
+      if (code === modifier) {
+        used = false
+        down.set(code, 0)
+        return 0
+      }
+      let bit = table[code]
+      if (!bit) return 0
+      if (down.has(modifier) && combos[code]) {
+        used = true
+        bit = combos[code]
+        if (typeof bit === 'string') {
+          ui = bit
+          bit = 0
+        }
+      }
+      if (bit === mobility) bit = mobility(actor)
       const pressed = bit & ~mask()
-      down.add(code)
+      down.set(code, bit)
       return pressed
     },
     up(code) {
-      if (!down.delete(code)) return 0
-      return table[code] & ~mask()
+      if (!down.has(code)) return 0
+      if (code === modifier && !used) ui = 'map'
+      const bit = down.get(code)
+      down.delete(code)
+      return bit & ~mask()
     },
   }
 }

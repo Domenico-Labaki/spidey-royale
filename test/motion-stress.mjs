@@ -34,6 +34,9 @@ const commands = [
   key.Sprint,
   key.W | key.Sprint,
   key.Shift,
+  fly | key.Shift,
+  key.Shift | key.Space | key.D,
+  key.S | key.Space,
   0,
 ]
 let casts = 0

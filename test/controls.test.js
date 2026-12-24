@@ -27,6 +27,8 @@ test('interacting never silently spends a pickup', () => {
 })
 test('one anchor per press despite turning and holding', () => {
   const p = roam()
+  frame(p, 16, 4)
+  assert.ok(p.pending && !p.rope)
   frame(p, 16)
   assert.ok(p.rope)
   const { x, y, z } = p.rope

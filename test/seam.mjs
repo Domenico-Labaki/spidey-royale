@@ -112,9 +112,7 @@ try {
       c.intent.cancel()
     }
     await both(async (p) => {
-      await p.keyboard.down('v')
       await p.keyboard.down('Space')
-      await p.keyboard.up('Space')
     })
     for (
       let i = 0;
@@ -156,7 +154,7 @@ try {
       )
     last = views.map((v) => v.rope)
     console.log(mode, views)
-    await both((p) => p.keyboard.up('v'))
+    await both((p) => p.keyboard.up('Space'))
     await sleep(150)
   }
   assert.deepEqual(errors, [])

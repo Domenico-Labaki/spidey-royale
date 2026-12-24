@@ -183,7 +183,7 @@ test('stationary remote actors clear action flags without waiting for a full key
   assert.equal(b.actors[1].gliding, false)
 })
 
-test('the server accepts climb and power through a single v5 input frame', () => {
+test('the server accepts climb and power through a single v6 input frame', () => {
   const h = harness()
   const a = h.player('create', { fill: false })
   const code = a.last('lobby').code
@@ -206,7 +206,7 @@ test('the server accepts climb and power through a single v5 input frame', () =>
 
 test('old clients must reload before using the new simulation', () => {
   const h = harness()
-  for (const v of [1, 2, 3, 4, undefined]) {
+  for (const v of [1, 2, 3, 4, 5, undefined]) {
     const ws = h.player('quick', { protocol: v })
     assert.equal(ws.status, 4000)
     assert.match(ws.reason, /Refresh/)
@@ -214,33 +214,42 @@ test('old clients must reload before using the new simulation', () => {
   assert.equal(h.rooms.size, 0)
 })
 
-test('delayed snapshots replay only unacknowledged movement and leave an attached anchor alone', () => {
+test('delayed snapshots replay unacknowledged held frames and release into retraction exactly once', () => {
   const users = [{ name: 'Tester', k: 0 }]
   const server = new Arena(users, 'roam'),
     client = new Arena(users, 'roam')
   const history = movementHistory()
-  const event = { mask: 16, tap: 16, yaw: 0 }
-  const first = history.record(event)
-  event.tap = 0
-  const next = history.record(event)
-  const a = client.actors[0],
-    p = server.actors[0]
-  history.reconcile(a, decode(encode(server, 0), client, 0))
-  integrate(p, first)
-  integrate(p, next)
+  const p = server.actors[0],
+    a = client.actors[0]
+  const press = history.record({ mask: 16, tap: 16, yaw: 0 })
+  integrate(p, press)
+  const startup = encode(server, 0, new Map(), press.seq)
+  assert.equal(p.travelTicks, 1)
+  assert.ok(p.pending)
+  assert.equal(p.rope, null)
+  let next
+  for (let i = 0; i < 4; i++) {
+    next = history.record({ mask: 16, tap: 0, yaw: 1.5 })
+    integrate(p, next)
+  }
+  history.reconcile(a, decode(startup, client, 0))
   assert.ok(a.rope && p.rope)
-  assert.ok(Math.abs(a.y - p.y) < 0.1)
+  assert.ok(Math.abs(a.rope.z - p.rope.z) < 0.002)
+  assert.ok(Math.abs(a.y - p.y) < 0.001)
   const snap = encode(server, 0, new Map(), next.seq)
   history.reconcile(a, decode(snap, client, 0))
   assert.equal(a.held, 16)
   assert.equal(a.rope.age, p.rope.age)
-  history.record({ mask: 0, tap: 0, yaw: 0 })
-  history.reconcile(a, decode(snap, client, 0))
-  assert.equal(a.rope.y, p.rope.y)
-  assert.equal(a.held, 0)
-  history.record({ mask: 0, tap: 32, release: 32, yaw: 0 })
+  history.record({ mask: 0, tap: 0, release: 16, yaw: 0 })
   history.reconcile(a, decode(snap, client, 0))
   assert.equal(a.rope, null)
+  assert.equal(a.held, 0)
+  assert.equal(a.retractTicks, 3)
+  assert.equal(a.retract.y, p.rope.y)
+  assert.equal(a.retract.fraction, 1)
+  history.reconcile(a, decode(snap, client, 0))
+  assert.equal(a.retractTicks, 3)
+  assert.equal(a.casts, 1)
 })
 
 test('the same action can restart with a different move on a second client', () => {
@@ -295,32 +304,32 @@ function privatePair() {
   const g = h.rooms.get(code).game
   return { h, a, g, me: g.actors[0] }
 }
-test('a packet stall stops steering and cancels charges without detaching or inventing a cast', () => {
-  const { h, a, me } = privatePair()
-  a.binary({ mask: 17, tap: 17, yaw: 0 })
-  h.tick()
-  const anchor = me.rope
-  assert.ok(anchor)
-  a.binary({ mask: 49, tap: 32, yaw: 0 })
-  h.tick()
-  assert(me.charge > 0)
-  h.advance(850)
-  assert.equal(me.held, 0)
-  assert.equal(me.charge, 0)
-  assert.equal(me.rope, anchor)
-  a.binary({ mask: 17, tap: 0, yaw: 1 })
-  h.tick()
-  assert.equal(me.rope, anchor)
-  me.rope = null
-  h.advance(980)
-  a.binary({ mask: 16, tap: 0, yaw: 0 })
-  h.tick()
-  assert.equal(me.rope, null)
-  a.binary({ mask: 0, release: 16, yaw: 0 })
-  h.tick()
-  a.binary({ mask: 16, tap: 16, yaw: 0 })
-  h.tick()
-  assert.equal(me.casts, 2)
+test('a transport stall cancels a pending cast, an active line, a jump or a zip without firing again on resume', () => {
+  for (const [mask, steps] of [
+    [17, 1],
+    [17, 6],
+    [32, 2],
+    [48, 5],
+  ]) {
+    const { h, a, me, g } = privatePair()
+    g.actors.length = 2
+    a.binary({ mask, tap: mask, yaw: 0 })
+    for (let i = 0; i < steps; i++) h.tick()
+    assert.ok(me.pending || me.rope || me.jumpTicks || me.zipTicks)
+    const casts = me.casts
+    h.advance(850)
+    assert.equal(me.held, 0)
+    assert.equal(me.jumpTicks, 0)
+    assert.equal(me.zipTicks, 0)
+    assert.equal(me.castQueued, false)
+    assert.equal(me.pending, null)
+    assert.equal(me.rope, null)
+    a.binary({ mask, tap: 0, yaw: 1 })
+    for (let i = 0; i < 6; i++) h.tick()
+    assert.equal(me.casts, casts)
+    assert.equal(me.rope, null)
+    assert.equal(me.pending, null)
+  }
 })
 
 test('a delayed burst preserves order, press-time aim, one follow-up, and consumed-only acknowledgements', () => {
@@ -353,7 +362,7 @@ test('a delayed burst preserves order, press-time aim, one follow-up, and consum
   assert.equal(me.serial, 2)
 })
 
-test('control validation rejects malformed inputs and v4 frames', () => {
+test('control validation rejects malformed inputs and pre-v6 frames', () => {
   const packet = controls({
     mask: 1,
     tap: 16,
@@ -378,7 +387,7 @@ test('control validation rejects malformed inputs and v4 frames', () => {
   })
   assert.equal(readControls(new Uint8Array(8)), null)
   assert.equal(readControls(controls({ mask: 1024 })), null)
-  packet[packet.length - 1] = 4
+  packet[packet.length - 1] = 5
   assert.equal(readControls(packet), null)
 })
 
@@ -469,7 +478,7 @@ test('every fighter route, paired state, deadlines and remote move restart survi
   }
 })
 
-test('world extrema, secondary line, pending cast, ledge and dive flags restore and clear after a keyframe', () => {
+test('world extrema, queued recast, retrieval, ledge and dive flags restore and clear after a keyframe', () => {
   const users = Array.from({ length: 10 }, (_, k) => ({
     name: String(k),
     k: k % 4,
@@ -483,7 +492,12 @@ test('world extrema, secondary line, pending cast, ledge and dive flags restore 
     Object.assign(p, {
       ...edge,
       rope: { ...edge, len: 106.25, age: 9 },
-      secondary: edge,
+      retract: { ...edge, fraction: 0.6 },
+      retractTicks: 2,
+      castQueued: true,
+      zipPending: true,
+      zipCooldown: 22,
+      jumpTicks: 12,
       ledge: edge,
       diving: true,
       wallRun: true,
@@ -491,7 +505,6 @@ test('world extrema, secondary line, pending cast, ledge and dive flags restore 
       travelYaw: -0.45,
       pending: edge,
       preventGrab: true,
-      charge: 0.8,
       braking: true,
       bank: -1,
       casts: 300,
@@ -501,12 +514,20 @@ test('world extrema, secondary line, pending cast, ledge and dive flags restore 
   assert.equal(copy.tick, 70200)
   assert.equal(me.casts, 300)
   assert.equal(me.preventGrab, true)
+  assert.equal(me.jumpTicks, 12)
+  assert.equal(me.zipCooldown, 22)
   assert.equal(me.travelTicks, 4)
   assert.equal(me.travelYaw, -0.45)
   assert.deepEqual(me.pending, edge)
   for (const actor of copy.actors) {
     assert.equal(actor.rope.len, 106.25)
-    assert.deepEqual(actor.secondary, edge)
+    assert.deepEqual(actor.retract, { ...edge, fraction: 0.6 })
+    assert.deepEqual(actor.pending, edge)
+    assert.equal(actor.travelTicks, 4)
+    assert.equal(actor.travelYaw, -0.45)
+    assert.equal(actor.castQueued, true)
+    assert.equal(actor.zipPending, true)
+    assert.equal(actor.retractTicks, 2)
     assert.deepEqual(actor.ledge, edge)
     assert.equal(actor.diving, true)
     assert.equal(actor.bank, -1)
@@ -515,7 +536,12 @@ test('world extrema, secondary line, pending cast, ledge and dive flags restore 
   for (const p of original.actors)
     Object.assign(p, {
       rope: null,
-      secondary: null,
+      retract: null,
+      retractTicks: 0,
+      castQueued: false,
+      zipPending: false,
+      jumpTicks: 0,
+      zipCooldown: 0,
       ledge: null,
       pending: null,
       travelTicks: 0,
@@ -526,6 +552,16 @@ test('world extrema, secondary line, pending cast, ledge and dive flags restore 
   decode(encode(original, 0, cache), copy, 0)
   assert.equal(me.pending, null)
   assert.equal(copy.actors.at(-1).rope, null)
+  assert.equal(me.jumpTicks, 0)
+  assert.equal(me.zipCooldown, 0)
+  for (const actor of copy.actors) {
+    assert.equal(actor.retract, null)
+    assert.equal(actor.pending, null)
+    assert.equal(actor.castQueued, false)
+    assert.equal(actor.zipPending, false)
+    assert.equal(actor.travelTicks, 0)
+    assert.equal(actor.travelYaw, 0)
+  }
 })
 
 test('simultaneous eliminations are draws for all surviving sockets, with no win and one result', () => {
@@ -565,16 +601,16 @@ test('private practice uses real match rules but never writes scores', () => {
   assert.equal(h.saves.length, 0)
 })
 
-test('queued brake and charge releases preserve the sampled hold duration even on a coalesced delivery', () => {
+test('a Space or Shift release supersedes queued old masks without an artificial hold', () => {
   for (const bit of [16, 32]) {
     const intent = new InputQueue()
     assert(intent.receive(controls({ seq: 1, tap: bit, mask: bit }), 12))
     assert(intent.receive(controls({ seq: 4, mask: bit }), 12))
     assert(intent.receive(controls({ seq: 7, release: bit, mask: 0 }), 12))
     assert.equal(intent.next(12).tap, bit)
-    for (let i = 13; i < 18; i++) assert.equal(intent.next(i).mask, bit)
-    assert.equal(intent.next(18).release, bit)
-    assert.equal(intent.next(19).release, 0)
+    assert.equal(intent.next(13).release, bit)
+    assert.equal(intent.ack, 7)
+    assert.equal(intent.next(14).release, 0)
   }
 })
 
@@ -692,12 +728,14 @@ test('reconciliation observes exact stun and lock ticks and does not advance a r
     assert(Math.abs(p.z - q.z) < 0.001)
     assert(Math.abs(p.vz - q.vz) < 0.005)
     // A fresh press overtaking an older snapshot still fires once.
-    history.record({ ...move, mask: 1, tap: 16, release: 16 })
+    history.record({ ...move, mask: 17, tap: 16 })
     history.reconcile(
       q,
       decode(encode(g, 0, new Map(), 1, 0, null, 3), copy, 0),
     )
-    assert.equal(q.casts, 1)
+    assert.equal(q.travelTicks, 1)
+    assert.ok(q.pending)
+    assert.equal(q.casts, 0)
   }
 })
 
@@ -738,4 +776,264 @@ test('a spectator sees contacts for the chosen surviving rival and cannot use th
   )
   assert.equal(q.casts, 0)
   assert.equal(p.casts, 0)
+})
+
+test('a short Space tap retracts before latch with no lift or stored cast', () => {
+  for (const held of [0, 1, 4]) {
+    const { h, a, g, me } = privatePair()
+    g.actors.length = 2
+    const start = me.y
+    a.binary({ mask: held ? 16 : 0, tap: 16, release: held ? 0 : 16, seq: 1 })
+    for (let t = 0; t < held; t++) h.tick()
+    if (held) a.binary({ mask: 0, release: 16, seq: held + 1 })
+    h.tick()
+    assert.equal(me.casts, 0)
+    assert.equal(me.rope, null)
+    assert.equal(me.travelTicks, 0)
+    assert.equal(me.retractTicks, 3)
+    assert(me.retract.fraction > 0 && me.retract.fraction < 1)
+    assert.equal(me.y, start)
+    for (let n = 0; n < 6; n++) h.tick()
+    assert.equal(me.retract, null)
+    assert.equal(me.pending, null)
+    assert.equal(me.ground, true)
+  }
+})
+
+test('brake uses back while held, then release and rapid recast preserve both visual targets until retrieval finishes', () => {
+  const { h, a, g, me } = privatePair()
+  g.actors.length = 2
+  const replica = new Arena(
+    a.last('start').users,
+    'royale',
+    a.last('start').seed,
+    false,
+  )
+  const q = g.actors[1]
+  Object.assign(q, { x: me.x + 6, z: me.z, y: me.y })
+  const cache = new Map()
+  const remote = () => {
+    decode(encode(g, 1, cache), replica, 1)
+    return replica.actors[0]
+  }
+  a.binary({ seq: 1, mask: 16, tap: 16, yaw: 0 })
+  for (let i = 1; i <= 4; i++) {
+    h.tick()
+    const r = remote()
+    assert.ok(r.pending)
+    assert.equal(r.travelTicks, i)
+    assert.equal(r.rope, null)
+  }
+  h.tick()
+  const anchor = me.rope
+  assert.ok(anchor)
+  a.binary({ seq: 6, mask: 18, yaw: 2 })
+  h.tick()
+  assert.equal(remote().braking, true)
+  assert.equal(me.rope, anchor)
+  a.binary({ seq: 7, mask: 0, release: 16, yaw: 2 })
+  a.binary({ seq: 8, mask: 16, tap: 16, yaw: -0.33 })
+  a.binary({ seq: 9, mask: 16, yaw: 2.7 })
+  h.tick()
+  assert.equal(me.rope, null)
+  assert.equal(remote().retract.fraction, 1)
+  assert.equal(me.retractTicks, 3)
+  h.tick()
+  const queued = remote()
+  assert.equal(queued.castQueued, true)
+  assert.equal(queued.retractTicks, 2)
+  assert.ok(queued.pending && queued.retract)
+  assert.equal(queued.travelYaw, -0.33)
+  const aim = me.pending
+  h.tick()
+  assert.deepEqual(me.pending, aim)
+  assert.equal(remote().retractTicks, 1)
+  h.tick()
+  assert.equal(remote().retract, null)
+  assert.equal(me.travelTicks, 1)
+  assert.equal(me.castQueued, false)
+  for (let i = 0; i < 4; i++) h.tick()
+  assert.equal(me.casts, 2)
+  assert.equal(me.rope.x, aim.x)
+  assert.equal(me.rope.z, aim.z)
+})
+
+test('Shift jumps on press and both orders of the zip chord transmit frozen aim, active time and cooldown', () => {
+  for (const first of [16, 32]) {
+    const { h, a, g, me } = privatePair()
+    g.actors.length = 2
+    const replica = new Arena(
+      a.last('start').users,
+      'royale',
+      a.last('start').seed,
+      false,
+    )
+    const start = me.y
+    a.binary({ seq: 1, mask: first, tap: first, yaw: 0 })
+    h.tick()
+    if (first === 32) {
+      assert(me.y > start)
+      assert.equal(me.jumpTicks, 12)
+    }
+    a.binary({ seq: 2, mask: 48, tap: 48 ^ first, yaw: 0.25 })
+    h.tick()
+    assert.equal(me.zipPending, true)
+    assert.equal(me.jumpTicks, 0)
+    a.binary({ seq: 3, mask: 0, tap: 0, release: 48, yaw: -1.2 })
+    for (let i = 0; i < 9 && !me.zipTicks; i++) h.tick()
+    assert.equal(me.zipTicks, 8)
+    assert.equal(me.zipCooldown, 22)
+    assert.equal(me.rope, null)
+    assert.equal(me.casts, 1)
+    assert(Math.abs(Math.atan2(me.vx, -me.vz) - 0.25) < 0.001)
+    for (const id of [0, 1]) {
+      decode(encode(g, id), replica, id)
+      const p = replica.actors[0]
+      assert.equal(p.zipTicks, 8)
+      assert.equal(p.zipPending, false)
+      assert.equal(p.travelYaw, 0.25)
+      if (id === 0) assert.equal(p.zipCooldown, 22)
+    }
+    for (let i = 0; i < 8; i++) h.tick()
+    assert.equal(me.zipTicks, 0)
+    assert.equal(me.retractTicks, 3)
+    assert.equal(me.casts, 1)
+  }
+})
+
+test('a glider can queue another mount during retraction with no physical target', () => {
+  const users = [
+    { name: 'Pilot', k: 3 },
+    { name: 'Observer', k: 0 },
+  ]
+  const g = new Arena(users, 'roam'),
+    copy = new Arena(users, 'roam')
+  const p = g.actors[0]
+  for (let n = 0; n < 5; n++)
+    integrate(p, { mask: 16, tap: n === 0 ? 16 : 0, yaw: 0 })
+  assert.equal(p.gliding, true)
+  integrate(p, { mask: 0, tap: 0, release: 16, yaw: 0 })
+  integrate(p, { mask: 16, tap: 16, yaw: -0.4 })
+  const replica = new Arena(users, 'royale', 12, false)
+  const source = new Arena(users, 'royale', 12, false)
+  Object.assign(source.actors[0], p)
+  for (const id of [0, 1]) {
+    decode(encode(source, id), replica, id)
+    const remote = replica.actors[0]
+    assert.equal(remote.pending, null)
+    assert.equal(remote.retract, null)
+    assert.equal(remote.retractTicks, 2)
+    assert.equal(remote.castQueued, true)
+    assert.equal(remote.travelYaw, -0.4)
+  }
+  decode(encode(g, 0), copy, 0)
+  for (let n = 0; n < 6; n++)
+    integrate(copy.actors[0], { mask: 16, tap: 0, yaw: -0.4 })
+  assert.equal(copy.actors[0].gliding, true)
+})
+
+test('only full Guard absorption protects a pending cast, and releasing while protected still cancels it', () => {
+  for (const shield of [5, 6, 9]) {
+    const h = harness(),
+      a = h.player('create', { fill: false }),
+      code = a.last('lobby').code
+    const b = h.player('join', { code })
+    a.input({ type: 'launch' })
+    const g = h.rooms.get(code).game
+    g.actors.length = 2
+    const [p, q] = g.actors
+    Object.assign(q, { x: p.x, y: p.y, z: p.z + 1 })
+    Object.assign(p, { boost: 2, uses: shield, until: 90 })
+    b.binary({ mask: 0, tap: 64, release: 64, yaw: 0 })
+    h.tick()
+    const impact = q.attack.when
+    while (g.tick < impact - 4) h.tick()
+    a.binary({ mask: 16, tap: 16, yaw: 0 })
+    while (g.tick < impact) h.tick()
+    assert.equal(p.hp, shield < 6 ? 199 : 200)
+    assert.equal(!!p.pending, shield >= 6)
+    if (shield > 6) a.binary({ mask: 0, release: 16 })
+    h.tick()
+    assert.equal(!!p.rope, shield === 6)
+    assert.equal(p.casts, shield === 6 ? 1 : 0)
+  }
+})
+
+test('a visible actor beyond the usual far-update range receives the cast, retract and clear snapshots', () => {
+  const users = [
+    { name: 'A', k: 0 },
+    { name: 'B', k: 1 },
+  ]
+  const game = new Arena(users, 'royale', 7, false)
+  const view = new Arena(users, 'royale', 7, false)
+  const [p, q] = game.actors
+  Object.assign(q, { x: p.x + 140, y: p.y, z: p.z })
+  const last = new Map()
+  const send = (t) => {
+    game.tick = t
+    decode(encode(game, 0, last), view, 0)
+    return view.actors[1]
+  }
+  send(0)
+  q.pending = { x: q.x, y: q.y + 20, z: q.z - 15 }
+  q.travelTicks = 2
+  assert.equal(send(3).travelTicks, 2)
+  q.travelTicks = 0
+  q.retractTicks = 3
+  q.retract = { ...q.pending, fraction: 0.4 }
+  q.pending = null
+  assert.equal(send(6).retract.fraction, 0.4)
+  q.x += 15
+  q.retractTicks = 0
+  q.retract = null
+  assert.equal(send(9).retract, null)
+})
+
+test('compact flight snapshots reset idle combat clocks without dropping serial or score', () => {
+  const users = [{ k: 0, name: 'Solo' }]
+  const g = new Arena(users, 'roam'),
+    copy = new Arena(users, 'roam')
+  const p = g.actors[0],
+    q = copy.actors[0]
+  Object.assign(p, {
+    serial: 14,
+    casts: 3,
+    zipCooldown: 16,
+    held: 17,
+    damage: 27,
+    kills: 1,
+    place: 2,
+    cd: 0.4,
+    lock: 0.1,
+    stun: 0.2,
+    miss: 0.12,
+    immuneUntil: 8,
+  })
+  const active = encode(g, 0)
+  decode(active, copy, 0)
+  assert.equal(q.damage, 27)
+  assert.equal(q.immuneUntil, 8)
+  assert.equal(q.miss, 0.12)
+  Object.assign(p, { cd: 0, lock: 0, stun: 0, miss: 0, immuneUntil: 0 })
+  const quiet = encode(g, 0)
+  assert.ok(quiet.length < active.length)
+  decode(quiet, copy, 0)
+  for (const field of [
+    'casts',
+    'held',
+    'serial',
+    'zipCooldown',
+    'damage',
+    'kills',
+    'place',
+    'cd',
+    'lock',
+    'stun',
+    'miss',
+    'immuneUntil',
+  ])
+    assert.equal(q[field], p[field], field)
+  Object.assign(p, { damage: 0, kills: 0, place: 0 })
+  decode(encode(g, 0), copy, 0)
+  assert.equal(q.damage + q.kills + q.place, 0)
 })

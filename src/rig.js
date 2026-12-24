@@ -5,7 +5,7 @@ import { sculpt } from './sculpt.js'
 import { webMask, catGear } from './masks.js'
 import { equipVenom } from './venom.js'
 import { equipGoblin } from './goblin.js'
-import { traversal } from './traversal.js'
+import { sampleCast, traversal } from './traversal.js'
 const { sin, cos } = Math,
   V = T.Vector3,
   Q = T.Quaternion
@@ -228,11 +228,19 @@ export function rig(k, bandit = false, detail = false) {
       })
     }
   }
-  function pose(p, t, menu = false, target = null, vault = null) {
+  const localCast = {}
+  function pose(
+    p,
+    t,
+    menu = false,
+    target = null,
+    vault = null,
+    cast = sampleCast(p, localCast, t),
+  ) {
     let clip
     if (menu) portrait(t)
-    else clip = animate(p, t, target, vault)
-    update?.(p, t, menu)
+    else clip = animate(p, t, target, vault, cast)
+    update?.(p, t, menu, cast)
     if (flame) {
       flame.visible = !!p.flame
       if (flame.visible)

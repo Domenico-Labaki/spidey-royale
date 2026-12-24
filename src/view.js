@@ -6,6 +6,7 @@ import { floor, clamp, chooseAnchor } from './island.js'
 import { heroes, buttons, actionDuration, contactTime } from './fighters.js'
 import { followCamera } from './follow-camera.js'
 import { smooth } from './choreography.js'
+import { sampleCast } from './traversal.js'
 import { predictLanding } from './landing.js'
 import { nameplate } from './markers.js'
 import { dist, waterline } from './sim.js'
@@ -254,13 +255,30 @@ export function view(canvas, overlay) {
     line.visible = false
     return line
   }
-  function drawCable(line, socket, end) {
-    line.visible = !!end
-    if (!end) return
+  function drawCable(line, socket, cast) {
+    const { anchor: end, fraction, reel, draw } = cast
+    line.visible = !!end && fraction > 0
+    if (!line.visible) return
     const attr = line.geometry.attributes.position
     socket.getWorldPosition(tmp)
-    attr.setXYZ(0, tmp.x, tmp.y, tmp.z)
-    attr.setXYZ(1, end.x, end.y, end.z)
+    // A small wave travels down the extending strand. Under tension the
+    // line straightens completely. The last vertex never passes the tip.
+    const ripple = (reel ? 0.105 : draw ? 0.054 : 0) * sin(PI * fraction)
+    for (let i = 0; i < attr.count; i++) {
+      const u = i / (attr.count - 1),
+        along = fraction * u
+      const sway = sin(PI * u) * ripple
+      attr.setXYZ(
+        i,
+        tmp.x +
+          (end.x - tmp.x) * along +
+          sway * cos(PI * (u * 4 - fraction * 3)),
+        tmp.y + (end.y - tmp.y) * along - sway,
+        tmp.z +
+          (end.z - tmp.z) * along +
+          sway * sin(PI * (u * 4 - fraction * 3)),
+      )
+    }
     attr.needsUpdate = true
   }
   const destination = new V()
@@ -304,7 +322,7 @@ export function view(canvas, overlay) {
   function init(g, id) {
     for (const m of models) {
       scene.remove(m.group)
-      for (const line of [m.line, m.brake, m.pulse]) line.geometry.dispose()
+      for (const line of [m.line, m.pulse]) line.geometry.dispose()
       m.dispose()
     }
     session = g
@@ -313,10 +331,9 @@ export function view(canvas, overlay) {
       const model = rig(a.k, a.hench, a.id === id),
         group = new T.Group(),
         shadow = new T.Mesh(shadowGeo, shadowMat)
-      const line = cable(ropeMat[a.k]),
-        brake = cable(ropeMat[a.k]),
+      const line = cable(ropeMat[a.k], 10),
         pulse = cable(pulseMat[a.k], 13)
-      group.add(model.root, shadow, line, brake, pulse)
+      group.add(model.root, shadow, line, pulse)
       scene.add(group)
       model.root.scale.setScalar(a.hench ? henchmanScale : fighterScale)
       const p = new V(a.x, a.y, a.z)
@@ -325,7 +342,7 @@ export function view(canvas, overlay) {
         group,
         shadow,
         line,
-        brake,
+        cast: {},
         pulse,
         p,
         y: PI - a.yaw,
@@ -426,28 +443,19 @@ export function view(canvas, overlay) {
       fighterBounds.center.y += fighterScale
       m.root.visible =
         m === m0 ? showBody : frustum.intersectsSphere(fighterBounds)
-      m.line.visible =
-        m.brake.visible =
-        m.pulse.visible =
-        m.shadow.visible =
-          false
-      if (
-        !m.root.visible &&
-        !a.rope &&
-        !a.secondary &&
-        !(a.action && a.confirmed)
-      )
+      m.line.visible = m.pulse.visible = m.shadow.visible = false
+      const cast = sampleCast(a, m.cast, t)
+      if (!m.root.visible && !cast.anchor && !(a.action && a.confirmed))
         continue
       const other = models[a.grip >= 0 ? a.grip : a.focus]
       const endpoint = other?.group.visible ? other.p : null
-      const clip = m.pose(a, t, false, endpoint, m.vault)
+      const clip = m.pose(a, t, false, endpoint, m.vault, cast)
       if (m.root.visible && !a.swimming && m.p.y >= 0) {
         const deck = floor(m.p.x, m.p.z)
         m.shadow.position.set(m.p.x, deck ? deck + 0.012 : 0.048, m.p.z)
         m.shadow.visible = m.p.y >= deck - 0.02 && m.p.y - deck < 7
       }
-      drawCable(m.line, m.hand, a.rope)
-      drawCable(m.brake, m.offHand, a.secondary)
+      drawCable(m.line, m.hand, cast)
       strikeTrace(m, a, clip, endpoint)
     }
     if (
@@ -550,7 +558,7 @@ export function view(canvas, overlay) {
       !focus.swimming &&
       focus.hp &&
       !focus.stun
-    if (!canCast || focus.rope) {
+    if (!canCast || focus.rope || m0.cast.step) {
       cue = null
       nextCue = 0
     } else if (t >= nextCue) {
@@ -559,25 +567,32 @@ export function view(canvas, overlay) {
       cue = chooseAnchor(focus, yaw, steer, pitch)
       nextCue = t + 1 / 15
     }
-    const anchor = focus.rope || cue
+    const anchor = m0.cast.reel ? null : m0.cast.anchor || cue
     if (anchor) {
       const [x, y] = project(anchor.x, anchor.y, anchor.z) || []
       if (x !== undefined) {
-        ctx.strokeStyle = focus.rope ? '#9efffa' : 'rgba(219,255,254,.85)'
+        const locked = focus.rope || focus.zipTicks
+        ctx.strokeStyle = locked ? '#9efffa' : 'rgba(219,255,254,.85)'
         ctx.lineWidth = 2
         ctx.beginPath()
-        ctx.arc(x, y, focus.rope ? 7 : 5, 0, PI * 2)
+        ctx.arc(x, y, locked ? 7 : 5, 0, PI * 2)
         ctx.stroke()
         ctx.fillStyle = '#d5ffff'
         ctx.fillRect(x - 1, y - 1, 3, 3)
       }
     }
-    if (focus.charge > 0 || focus.miss > 0) {
+    const { draw, reel } = m0.cast
+    if (draw || reel || focus.miss > 0) {
       ctx.save()
-      ctx.strokeStyle = focus.miss > 0 ? '#ff907e' : '#8affe9'
+      ctx.strokeStyle =
+        focus.miss > 0
+          ? '#ff907e'
+          : reel && !focus.castQueued
+            ? '#ffc777'
+            : '#8affe9'
       ctx.lineWidth = 3
       ctx.beginPath()
-      const end = focus.miss > 0 ? 1 : focus.charge
+      const end = focus.miss > 0 ? 1 : draw || reel
       ctx.arc(w * 0.5, h * 0.5, 15, -PI * 0.5, (2 * end - 0.5) * PI)
       ctx.stroke()
       ctx.restore()

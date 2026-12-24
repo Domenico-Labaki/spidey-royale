@@ -12,7 +12,7 @@ import {
   comboWindow,
 } from './fighters.js'
 import { Arena, interaction, integrate, dist } from './sim.js'
-import { actions, presets, savedLayout, rebind } from './layout.js'
+import { actions, presets, savedLayout, rebind, shortcuts } from './layout.js'
 import { advanceCombat, combatState, focusedOpponent } from './combat.js'
 import { initialMotion, liftTicks } from './motion.js'
 import {
@@ -119,7 +119,9 @@ let padMask = 0,
   eliminatedAt = 0,
   previousPad = 0
 let layout = savedLayout(localStorage.srKeyboard),
-  keysHeld = keyboard(layout)
+  keysHeld = keyboard(layout),
+  binds = shortcuts(layout)
+let interactModifier = ''
 const lookKeys = cameraKeys()
 const commands = commandStream()
 const heldMask = () => input | padMask | keysHeld.mask()
@@ -228,6 +230,7 @@ function resetKeys() {
   commands.reset()
   lookKeys.reset()
   keysHeld.reset()
+  interactModifier = ''
   if ($('stick')) $('stick').firstElementChild.style.transform = ''
   wind()
 }
@@ -298,6 +301,7 @@ function applyLayout(next, focusSelector) {
   layout = next
   localStorage.srKeyboard = JSON.stringify(layout)
   keysHeld = keyboard(layout)
+  binds = shortcuts(layout)
   help()
   content.querySelector(focusSelector)?.focus({ preventScroll: true })
 }
@@ -323,32 +327,36 @@ function help() {
   const selected = Object.keys(presets).find((p) =>
     Object.keys(actions).every((a) => layout[a] === presets[p][a]),
   )
-  const { strike: j, launch: k, use: e, map, moves, track } = layout
+  const { strike: j, launch: k, mobility, utility } = layout
   const items = [
-    ['WASD', 'Move relative to the camera. Ease off to slow down.'],
     [
-      'Arrow keys',
-      'Turn and tilt the camera independently. Drag the view to look around.',
+      'WASD',
+      'Move independently of the camera. Press S to brake on a line or board.',
     ],
+    ['Arrow keys', 'Turn and tilt the camera. You can also drag the view.'],
     [
-      'Space',
-      'Tap to attach or mount. Tap again to transfer. Hold the second press to brake. A fresh tap can save a dive.',
+      'Hold Space',
+      'Aim, then hold to swing or glide. Release to let go. Press again to fire a new line after the old one reels in.',
     ],
     [
       'Shift',
-      'Charge and release Jump to leave your arc. The ring predicts touchdown. Steer into a ledge to catch it, then jump to vault or steer away to drop.',
+      'Jump, vault a ledge or kick off a wall. Hold for a higher jump.',
     ],
     [
-      layout.climb + ' / ' + layout.dive + ' / ' + layout.sprint,
-      'Hold Climb against a wall, dive in open air or boost while moving. On the board, boost to climb. Climbing and braking spend lift. Touch down to refill.',
+      'Shift + Space',
+      'Zip forward with a small lift. Add any WASD direction to aim, even in midair.',
+    ],
+    [
+      mobility,
+      'Hold to sprint on foot, climb at a wall, dive while falling or boost during a swing or glide. Press again when you change activities.',
     ],
     [
       j + ' / ' + k,
-      'Strike or use a technique. Tap ' +
+      'Strike or use Technique. Tap ' +
         j +
         ' then ' +
         k +
-        ' to launch. Jump to pursue, then ' +
+        ' to launch, Shift to pursue, then ' +
         j +
         ' and ' +
         k +
@@ -356,18 +364,17 @@ function help() {
     ],
     [
       layout.dodge,
-      'Watch the incoming attack indicator. Dodge just before impact, then tap Strike or Technique to counter.',
+      'Dodge just before impact, then strike or use Technique to counter.',
     ],
     [
       'S + ' + k,
-      'Grab at close range. Strike, aim and press Technique to throw, or hold back and press Technique to slam.',
+      'Grab a nearby rival. Strike, aim and press Technique to throw, or repeat the grab input to slam.',
     ],
-    [
-      e + ' / ' + layout.power,
-      'Interact with the city or recruit a defeated bandit. Use Power to spend a pickup.',
-    ],
-    [map + ' / ' + track, 'Open the map or cycle objectives.'],
-    [moves + ' / Esc', 'View all unlocked moves or pause.'],
+    [utility, 'Tap for the map. Hold for the shortcuts below.'],
+    [binds.use, 'Interact or recruit. You can also tap Ctrl or ⌘ alone.'],
+    [binds.power, 'Activate your collected power.'],
+    [binds.moves, 'View your fighter’s unlocked moves.'],
+    [binds.track, 'Track the next city activity.'],
   ]
   popup(
     'help',
@@ -382,7 +389,7 @@ function help() {
           `<button data-bind="${a}">${title}<kbd>${layout[a]}</kbd></button>`,
       )
       .join('')}</div>
-    <p id="keyNote" role="status">${selected ? '' : 'Custom layout · '}Select an action and press a letter to change it. Shared keys swap. Saved on this device.</p>
+    <p id="keyNote" role="status">${selected ? '' : 'Custom layout · '}Choose a key to remap it. Assigned letters swap. Your shortcuts follow the new keys.</p>
     <h3>Playing</h3>` +
       items
         .map(
@@ -391,7 +398,7 @@ function help() {
         )
         .join('') +
       `<p>Choose a fighter with ← → and a mode with ↑ ↓. Press Enter to play. Try Solo with Free roam, then open the map and press 1–8 to travel. In a match, stay inside the closing ring until one fighter remains. Use ${j} and ${k} to switch fighters when spectating. Dodge just before impact to counter. Approach within 15 m of a bandit you knocked out to recruit them.</p>` +
-      '<h3>City activities</h3><p>Pass two teal gates and reach the shared finish. Search for pulsing rooftop cases or follow the signal after 35 seconds. Take down the three stronghold guards to open the locker. Strike the airborne courier when no rival is in reach, then catch the parcel before someone else does.</p><p>Move close to collect. Use your charge before collecting another.</p>' +
+      '<h3>City activities</h3><p>Pass two teal gates and reach the shared finish. Search for pulsing rooftop cases or follow the signal after 35 seconds. Take down the three stronghold guards to open the locker. Strike the airborne courier when no rival is in reach, then catch the parcel before someone else does.</p><p>Move close to collect. Use your power before collecting another.</p>' +
       powers
         .slice(1)
         .map(
@@ -407,7 +414,7 @@ function help() {
             's</span></div>',
         )
         .join('') +
-      '<h3>Touch</h3><p>Move with the stick and drag the view to look. Drag from Jump to aim while charging. Tap the power slot to activate a pickup.</p><h3>Controller</h3><p>Move and look with the sticks. Tap RT to swing or ride, hold a second press to brake. LB jumps, A climbs, LT dives and clicking the left stick boosts. X strikes, Y uses Technique and B dodges. RB interacts. D-pad down activates your power, left opens moves and right changes objectives. View opens the map and Menu pauses. In the lobby, use the bumpers to select a fighter, D-pad left or right to change modes, Y to toggle bots or free roam and A to start.</p>',
+      '<h3>Touch</h3><p>Move with the stick and drag the view to look. Hold Swing or Glide, then lift your finger to release. Press Jump with it to zip. Tap the power slot to activate a pickup.</p><h3>Controller</h3><p>Move and look with the sticks. Hold RT to swing or ride. Release RT to coast. Pull back to brake. LB jumps, LB + RT zips, A climbs, LT dives and clicking the left stick boosts. X strikes, Y uses Technique and B dodges. RB interacts. D-pad down activates your power, left opens moves and right changes objectives. View opens the map and Menu pauses. In the lobby, use the bumpers to select a fighter, D-pad left or right to change modes, Y to toggle bots or free roam and A to start.</p>',
     true,
   )
   for (const button of content.querySelectorAll('[data-preset]'))
@@ -1068,7 +1075,21 @@ function set(bit, down) {
 }
 addEventListener('keydown', (e) => {
   usingPad = false
-  if (e.altKey || e.metaKey || e.ctrlKey) return
+  // A solo modifier tap is a convenience. Never consume browser shortcuts
+  // or fire a recruit when the player uses the OS app switcher.
+  if (!e.repeat) interactModifier = ''
+  if (e.altKey || e.metaKey || e.ctrlKey) {
+    if (
+      game &&
+      !modal &&
+      watch < 0 &&
+      !e.repeat &&
+      !e.altKey &&
+      /^(Control|Meta)(Left|Right)$/.test(e.code)
+    )
+      interactModifier = e.code
+    return
+  }
   if (captureKey(e)) return
   if (e.target.tagName === 'INPUT' && e.target.type === 'text') {
     if (e.code === 'Enter' && !game && !dialog.open && !e.repeat)
@@ -1095,20 +1116,21 @@ addEventListener('keydown', (e) => {
     pause()
     return
   }
-  if (e.code === 'Key' + layout.map || (e.code === 'Tab' && !modal)) {
+  if (modal === 'map' && e.code === 'Key' + binds.map) {
     e.preventDefault()
-    if (e.repeat) return
-    if (modal === 'map') dismiss()
-    else if (!modal) showMap()
+    if (!e.repeat) dismiss()
     return
   }
-  if (
-    (e.code === 'Key' + layout.track ||
-      (modal === 'map' && e.code === 'Key' + layout.use)) &&
-    !e.repeat &&
-    (!modal || modal === 'map')
-  ) {
-    switchGoal()
+  if ((!modal || modal === 'moves') && e.code === 'Tab') {
+    if (!modal) {
+      e.preventDefault()
+      if (!e.repeat) showMap()
+    }
+    return
+  }
+  if (modal === 'map' && e.code === 'Key' + layout.mobility) {
+    e.preventDefault()
+    if (!e.repeat) switchGoal()
     return
   }
   if (modal === 'map' && !e.repeat && /^Digit[1-8]$/.test(e.code)) {
@@ -1117,9 +1139,21 @@ addEventListener('keydown', (e) => {
       ?.click()
     return
   }
-  if (e.code === 'Key' + layout.moves && !e.repeat) {
-    if (modal === 'moves') dismiss()
-    else if (!modal) moves()
+  if (
+    modal === 'moves' &&
+    e.code === 'Key' + layout.dodge &&
+    keysHeld.shortcutsHeld()
+  ) {
+    e.preventDefault()
+    if (!e.repeat) {
+      keysHeld.reset()
+      dismiss()
+    }
+    return
+  }
+  if (modal === 'moves' && e.code === 'Key' + layout.utility) {
+    e.preventDefault()
+    if (!e.repeat) keysHeld.down(e.code)
     return
   }
   if (modal) return
@@ -1133,7 +1167,16 @@ addEventListener('keydown', (e) => {
   if (keysHeld.accepts(e.code)) {
     e.preventDefault()
     if (e.repeat) return
-    const bit = keysHeld.down(e.code)
+    const bit = keysHeld.down(e.code, watched())
+    const ui = keysHeld.consumeUI()
+    if (ui === 'moves') {
+      moves()
+      return
+    }
+    if (ui === 'track') {
+      switchGoal()
+      return
+    }
     if (watch >= 0) {
       if (bit === 64 || bit === 128) cycleFighter(bit === 64 ? -1 : 1)
       return
@@ -1142,8 +1185,17 @@ addEventListener('keydown', (e) => {
   }
 })
 addEventListener('keyup', (e) => {
+  if (e.code === interactModifier) {
+    interactModifier = ''
+    if (game && !modal && watch < 0) change(buttons.Use, buttons.Use)
+  }
   lookKeys.up(e.code)
   const bit = keysHeld.up(e.code)
+  const ui = keysHeld.consumeUI()
+  if (game && !modal && ui === 'map') {
+    showMap()
+    return
+  }
   if (bit && game && !modal && watch < 0) change(0, bit & ~heldMask())
 })
 addEventListener('blur', () => {
@@ -1250,7 +1302,10 @@ function updateTracker() {
   b.hidden = !goal
   if (goal) {
     b.textContent =
-      promptFor(primary.matches ? '›' : layout.track, '→') +
+      promptFor(
+        primary.matches ? '›' : modal === 'map' ? layout.mobility : binds.track,
+        '→',
+      ) +
       '  ·  ' +
       title[goal.kind]
     b.style.color = goal.color
@@ -1300,7 +1355,7 @@ function hud(now) {
     slot.style.color = boost.color
     slot.textContent =
       (a.item
-        ? promptFor(primary.matches ? 'Tap' : layout.power, '↓') + '  ·  '
+        ? promptFor(primary.matches ? 'Tap' : binds.power, '↓') + '  ·  '
         : '') +
       boost.name +
       (a.boost
@@ -1309,26 +1364,25 @@ function hud(now) {
       (a.uses ? '   ×' + a.uses : '')
   }
   const watching = watch >= 0
+  const zipReady = 1 - (a.zipCooldown || 0) / 22
   $('charge').parentElement.hidden =
-    watching || !(a.charge > 0 || a.cd > 0 || a.gliding)
+    watching || !(a.cd > 0 || a.gliding || a.zipCooldown)
   $('hp').textContent = a.hp + ' / ' + h.hp
   $('life').style.width = (a.hp / h.hp) * 100 + '%'
-  $('charge').style.width =
-    Math.min(
-      100,
-      100 * (a.charge || (a.cd > 0 ? 1 - a.cd / 0.7 : a.lift / liftTicks)),
-    ) + '%'
+  const meter =
+    a.cd > 0 ? 1 - a.cd / 0.7 : a.gliding ? a.lift / liftTicks : zipReady
+  $('charge').style.width = clamp(meter * 100, 0, 100) + '%'
   $('ability').textContent = watching
     ? 'Watching ' + a.name
-    : a.charge > 0
-      ? 'Jump  ·  ' + Math.round(a.charge * 100) + '%'
-      : a.cd > 0
-        ? 'Dodge recovery'
-        : a.gliding
-          ? (a.braking ? 'Brake' : 'Lift') +
-            '  ·  ' +
-            (a.lift / 30).toFixed(1) +
-            ' s'
+    : a.cd > 0
+      ? 'Dodge recovery'
+      : a.gliding
+        ? (a.braking ? 'Brake' : 'Lift') +
+          '  ·  ' +
+          (a.lift / 30).toFixed(1) +
+          ' s'
+        : a.zipCooldown
+          ? 'Zip  ·  ' + (a.zipCooldown / 30).toFixed(1) + ' s'
           : a.braking
             ? 'Braking'
             : a.ledge
@@ -1363,7 +1417,7 @@ function hud(now) {
     district(a.x, a.z) +
     (primary.matches && !usingPad
       ? ''
-      : '   [ ' + promptFor(layout.map, 'View') + ' ]')
+      : '   [ ' + promptFor(binds.map, 'View') + ' ]')
   if (now > toastEnd) $('toast').textContent = ''
   const touch = primary.matches && !usingPad
   const hint = $('hint')
@@ -1371,7 +1425,7 @@ function hud(now) {
   hint.style.bottom = touch ? 'auto' : ''
   hint.style.top = touch ? '24%' : ''
   hint.style.fontSize = touch ? '14px' : ''
-  const act = promptFor(touch ? 'Use' : layout.use, 'RB'),
+  const act = promptFor(touch ? 'Use' : binds.use, 'RB'),
     fly = promptFor(touch ? (a.k === 3 ? 'Glide' : 'Swing') : 'Space', 'RT'),
     jump = promptFor(touch ? 'Jump' : 'Shift', 'LB')
   if (watching)
@@ -1384,6 +1438,16 @@ function hud(now) {
         'LB / RB',
       ) +
       ' switch'
+  else if (!usingPad && !touch && keysHeld.shortcutsHeld())
+    hint.textContent =
+      layout.strike +
+      ' Use   •   ' +
+      layout.launch +
+      ' Power   •   ' +
+      layout.dodge +
+      ' Moves   •   ' +
+      layout.mobility +
+      ' Track'
   else if (a.trip || a.onFerry) hint.textContent = 'Liberty Express'
   else if (action === 'outbound')
     hint.textContent = act + '   •   Ride the Liberty Express'
@@ -1397,26 +1461,37 @@ function hud(now) {
     hint.textContent =
       sequence('M')[0] + ' Strike   •   Aim + ' + sequence('N')[0] + ' Throw'
   else if (a.climbing)
-    hint.textContent = jump + ' to kick off   •   Release Climb to drop'
+    hint.textContent =
+      jump +
+      ' to kick off   •   Release ' +
+      promptFor(touch ? 'Climb' : layout.mobility, 'A') +
+      ' to drop'
   else if (a.wall && !a.rope && !a.gliding)
     hint.textContent =
       'Hold ' +
-      promptFor(touch ? 'Climb' : layout.climb, 'A') +
+      promptFor(touch ? 'Climb' : layout.mobility, 'A') +
       ' and steer into the wall to climb'
   else if (a.swimming)
     hint.textContent =
       jump +
       ' to leap   •   ' +
-      promptFor(touch ? 'Dive' : layout.dive, 'LT') +
+      promptFor(touch ? 'Dive' : layout.mobility, 'LT') +
       ' to dive'
   else if (a.miss > 0)
     hint.textContent =
-      'No clear anchor   •   Aim toward a building and tap ' + fly
+      'No clear anchor   •   Aim toward a building and hold ' + fly
   else if ((a.rope || a.gliding) && game.t < 25)
-    hint.textContent = jump + ' to launch   •   Hold ' + fly + ' again to brake'
+    hint.textContent =
+      'Release ' +
+      fly +
+      ' to coast   •   ' +
+      promptFor(touch ? 'Pull back' : 'S', 'Pull back') +
+      ' to brake   •   ' +
+      jump +
+      ' to zip'
   else if (a.item)
     hint.textContent =
-      promptFor(touch ? 'Tap power' : layout.power, '↓') +
+      promptFor(touch ? 'Tap power' : binds.power, '↓') +
       '   ' +
       powers[a.item].info
   else if (
@@ -1439,14 +1514,16 @@ function hud(now) {
       'Tap ' + sequence('M')[0] + ' to strike   •   ' + act + ' to recruit'
   else if (game.t < 13)
     hint.textContent =
-      'Tap ' +
+      'Hold ' +
       fly +
       (a.k === 3 ? ' to glide' : ' to swing') +
       '   •   ' +
-      promptFor(
-        touch ? 'Drag to look' : 'WASD to move   •   Arrows to look',
-        'Right stick to look',
-      )
+      jump +
+      ' to jump   •   ' +
+      jump +
+      ' + ' +
+      fly +
+      ' to zip'
   else if (!roaming && game.t < 19)
     hint.textContent =
       sequence('MNJMN').join(' ') + '   •   Launch, chase and slam'

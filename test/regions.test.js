@@ -82,7 +82,8 @@ test('the full city tile index decodes and rejects incomplete coordinate pairs',
     }
     buildings += tile.buildings.length
   }
-  assert.ok(buildings >= 865000)
+  // 865,164 surveyed lots, with contiguous row houses sharing a roof.
+  assert.equal(buildings, 174302)
   assert.throws(() =>
     readRegion(regions[0], new Int16Array([12, 3, 2, 4]).buffer),
   )

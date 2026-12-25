@@ -177,8 +177,10 @@ function indexEdges(map, o) {
       z = points[i + 1]
     insert(map, index(x, z, 48), { x, z, y: o.h })
     if ((points[j] - x) ** 2 + (points[j + 1] - z) ** 2 > 144) {
-      const u = (points[j] + x) / 2,
-        v = (points[j + 1] + z) / 2
+      // Averaging two float32 vertices can add a bit that is lost on the
+      // wire. Test the exact transmitted point against the neighbouring wall.
+      const u = Math.fround((points[j] + x) / 2),
+        v = Math.fround((points[j + 1] + z) / 2)
       insert(map, index(u, v, 48), { x: u, z: v, y: o.h })
     }
   }
@@ -389,7 +391,7 @@ export function brakeAnchors(p, yaw) {
 // Score the actual points that can be seen from the casting hand. Direction
 // and useful height win over proximity. Ties use coordinates, so streaming
 // order and movement speed cannot change the selected surface.
-export function chooseAnchor(p, yaw, steer = 0, pitch = 0) {
+export function chooseAnchor(p, yaw, steer = 0, pitch = 0, arrival = null) {
   const aim = yaw + steer * 0.4,
     dx = Math.sin(aim),
     dz = -Math.cos(aim)
@@ -431,13 +433,22 @@ export function chooseAnchor(p, yaw, steer = 0, pitch = 0) {
             Math.abs(a.z - p.rope.z) < 0.2
           )
             continue
-          const score =
+          let score =
             side * 0.78 +
             Math.abs(d - reach) * 0.62 +
             Math.abs(rise - height) * 0.45 +
             Math.abs(rise - sight * d) * 0.23 +
             (f < 1 ? 42 : 0) +
             (rise < 5 ? 22 : 0)
+          if (score > cost) continue
+          const target = { x: a.x, y, z: a.z }
+          if (!clear(p, target)) continue
+          // A passing corner can hide a hook before the casting arm extends.
+          // Favour points visible at both ends, but keep a fallback when
+          // the rider could still steer clear. Never retarget after firing.
+          if (arrival && (arrival.y + 0.1 >= y || !clear(arrival, target))) {
+            score += 48
+          }
           if (
             score > cost ||
             (score === cost &&
@@ -447,8 +458,6 @@ export function chooseAnchor(p, yaw, steer = 0, pitch = 0) {
                   (a.z > best.z || (a.z === best.z && y >= best.y)))))
           )
             continue
-          const target = { x: a.x, y, z: a.z }
-          if (!clear(p, target)) continue
           best = target
           cost = score
         }

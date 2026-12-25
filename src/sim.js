@@ -228,6 +228,10 @@ export class Arena {
   ai(p) {
     const owner = this.actors[p.owner],
       ring = this.ring
+    // Give players a clean first cast at spawn. Attacking wakes a neutral
+    // bandit immediately. Other fighters can still interrupt from tick one.
+    if (p.hench && !owner && this.tick <= 90 && p.hp === banditHealth)
+      return { mask: 0, yaw: p.yaw }
     const phase = this.tick + 13 * p.id
     if (p.item && !p.stun && !p.trip) trigger(this, p)
     if (--p.brain <= 0 || (!this.actors[p.target]?.hp && p.target >= 0)) {

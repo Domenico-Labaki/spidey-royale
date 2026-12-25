@@ -88,7 +88,7 @@ function paint(tile, urgent = false) {
 function load(a, urgent = false) {
   if (tiles.has(a.key)) return Promise.resolve(tiles.get(a.key))
   if (pending.has(a.key)) return pending.get(a.key)
-  const work = fetch(import.meta.env.BASE_URL + 'nyc/' + a.key + '.bin', {
+  const work = fetch(import.meta.env.BASE_URL + 'nyc/' + a.key + '.bin?map=8', {
     priority: urgent ? 'high' : 'low',
     signal: AbortSignal.timeout(90000),
   })
@@ -205,7 +205,7 @@ function makeSector(group, material) {
       const u = Math.max(1, Math.round(len / 1.48)) / 8,
         base = tile.length
       for (const y of [0, h]) {
-        const v = (y - 2.92) / 32 + off
+        const v = (y - 2.04) / 32 + off
         pt(ax, y, az, reverse ? u : 0, v, style, tint)
         pt(bx, y, bz, reverse ? 0 : u, v, style, tint)
       }

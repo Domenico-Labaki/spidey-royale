@@ -75,7 +75,7 @@ test('every occupied traversal point pins collision geometry until release, incl
   const rooms = new Map(),
     refresh = mapForRooms(rooms, { stream: true })
   const p = { hp: 1, x: 0, z: 0 }
-  const marker = { x: 540, y: 25, z: 1205 }
+  const marker = { x: 540, y: 34, z: 1205 }
   rooms.set(0, roomWith(p))
   try {
     for (const key of [

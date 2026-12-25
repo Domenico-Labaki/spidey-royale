@@ -456,6 +456,15 @@ function queueCast(p, mask, yaw, pitch, zip, brake = false) {
   const forward = Number(!!(mask & key.W)) - Number(!!(mask & key.S))
   const angle = yaw + (zip ? atan2(right, forward) : brake ? 0 : right * 0.4)
   const pair = brake && p.k !== 3 ? brakeAnchors(p, angle) : null
+  const dt = (castTicks - 1 + p.retractTicks) * step
+  const arrival =
+    !p.ground && !zip && !brake && p.k !== 3
+      ? {
+          x: p.x + p.vx * dt,
+          z: p.z + p.vz * dt,
+          y: p.y + dt * (p.vy - gravity * dt * 0.5),
+        }
+      : null
   const a =
     p.k === 3
       ? null
@@ -463,7 +472,7 @@ function queueCast(p, mask, yaw, pitch, zip, brake = false) {
         ? pair?.[0]
         : zip
           ? zipAnchor(p, angle)
-          : chooseAnchor(p, angle, 0, pitch)
+          : chooseAnchor(p, angle, 0, pitch, arrival)
   if (!zip && !a && p.k !== 3) {
     if (p.castQueued) endGesture(p)
     p.miss = 0.24

@@ -83,7 +83,7 @@ test('two rapid press/release cycles keep their own camera angles and a cancel c
   for (const yaw of [1, 2])
     assert.deepEqual(q.sample(0, 0, 0), {
       mask: 1,
-      tap: 16,
+      tap: yaw === 1 ? K.Space : K.Space | K.Brake,
       release: 16,
       yaw,
       pitch: 0.3,

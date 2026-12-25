@@ -6,6 +6,7 @@ import { webMask, catGear } from './masks.js'
 import { equipVenom } from './venom.js'
 import { equipGoblin } from './goblin.js'
 import { sampleCast, traversal } from './traversal.js'
+import { fitWinch } from './tethers.js'
 const { sin, cos } = Math,
   V = T.Vector3,
   Q = T.Quaternion
@@ -122,6 +123,7 @@ export function rig(k, bandit = false, detail = false) {
   if (k === 1) body.scale.set(0.97, 0.973, 0.98)
   const flame = bandit ? null : lamp(bones.hand_r)
   const sides = limbPairs(bones)
+  if (k === 1) for (const { fore, fist } of sides) fitWinch(fore, fist)
   const rot = new Q(),
     angles = new T.Euler()
   const rotate = (bone, x, y, z) => {

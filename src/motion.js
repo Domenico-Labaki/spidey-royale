@@ -13,6 +13,8 @@ import {
   clamp,
   chooseAnchor,
   castReach,
+  zipAnchor,
+  brakeAnchors,
 } from './island.js'
 
 const { max, min, hypot, sin, cos, atan2 } = Math
@@ -22,6 +24,10 @@ const radius = 0.26
 const arm = 1.09
 export const liftTicks = 180
 export const waterline = -1.1
+export const zipDuration = 14,
+  zipCooldown = 22,
+  brakeDuration = 18,
+  bombDuration = 15
 const styles = [
   {
     run: 8.1,
@@ -68,7 +74,11 @@ export function initialMotion() {
     held: 0,
     casts: 0,
     rope: null,
+    brace: null,
+    brakeTicks: 0,
+    bombTicks: 0,
     retract: null,
+    retractBrace: null,
     retractTicks: 0,
     castQueued: false,
     zipPending: false,
@@ -99,8 +109,8 @@ const span = (a, b) => hypot(a.x - b.x, a.y - b.y, a.z - b.z)
 export const castTicks = 5,
   retractionTicks = 3
 function endGesture(p) {
-  p.travelTicks = p.zipTicks = 0
-  p.pending = p.rope = null
+  p.travelTicks = p.zipTicks = p.brakeTicks = 0
+  p.pending = p.rope = p.brace = null
   p.braking = p.gliding = p.zipPending = p.castQueued = false
   p.bank = 0
 }
@@ -108,13 +118,14 @@ function retract(p) {
   const a = p.rope || p.pending
   const fraction = p.travelTicks ? p.travelTicks / castTicks : 1
   p.retract = a ? { x: a.x, y: a.y, z: a.z, fraction } : null
+  p.retractBrace = p.brace
   p.retractTicks = retractionTicks
   endGesture(p)
 }
 export function detach(p) {
   if (p.ledge || p.climbing) p.preventGrab = true
-  p.ledge = p.retract = null
-  p.retractTicks = p.jumpTicks = 0
+  p.ledge = p.retract = p.retractBrace = null
+  p.retractTicks = p.jumpTicks = p.bombTicks = 0
   p.climbing = p.diving = p.wallRun = false
   endGesture(p)
 }
@@ -290,7 +301,7 @@ function climb(p, c, up, side, mask, style) {
   }
 }
 
-function move(p, dx, dz, mask, style) {
+function move(p, dx, dz, mask, style, incomingY) {
   const vx = p.vx * step,
     vy = p.vy * step,
     vz = p.vz * step
@@ -347,8 +358,13 @@ function move(p, dx, dz, mask, style) {
     x = sx + rx * (stop?.t ?? 1)
     z = sz + rz * (stop?.t ?? 1)
     if (stop) p.vx = p.vz = 0
-    if (p.rope || p.gliding || p.zipTicks) retract(p)
-    if (normal < -4) {
+    // Contact only cancels velocity into the wall. Retain the line, its
+    // original anchor and the tangential motion, even during a hard hit.
+    if (p.rope || p.gliding || p.zipTicks) {
+      // The motor cannot turn a head-on impact into a wall climb.
+      p.vy = min(p.vy, max(0, incomingY - gravity * step))
+      y = p.y + p.vy * step
+    } else if (normal < -4) {
       y = min(y, p.y)
       p.vy = min(0, p.vy)
     }
@@ -395,7 +411,7 @@ function move(p, dx, dz, mask, style) {
       limit(p, p.k === 1 ? 2.8 : 4)
     }
     p.jumpTicks = 0
-    if (p.rope || p.gliding || p.zipTicks) retract(p)
+    if (!p.braking && (p.rope || p.gliding || p.zipTicks)) retract(p)
     p.diving = false
   } else if (!ground && y <= waterline + 0.01) {
     if (!p.swimming) {
@@ -435,12 +451,21 @@ function move(p, dx, dz, mask, style) {
 // A cast locks the surface and input heading at press time. A second
 // press during retrieval may reserve the next cast, never shorten either
 // animation. A zip, unlike a sustained line, commits even on a brief tap.
-function queueCast(p, mask, yaw, pitch, zip) {
+function queueCast(p, mask, yaw, pitch, zip, brake = false) {
   const right = Number(!!(mask & key.D)) - Number(!!(mask & key.A))
   const forward = Number(!!(mask & key.W)) - Number(!!(mask & key.S))
-  const angle = yaw + (zip ? atan2(right, forward) : right * 0.4)
-  const a = p.k === 3 ? null : chooseAnchor(p, angle, 0, pitch)
+  const angle = yaw + (zip ? atan2(right, forward) : brake ? 0 : right * 0.4)
+  const pair = brake && p.k !== 3 ? brakeAnchors(p, angle) : null
+  const a =
+    p.k === 3
+      ? null
+      : brake
+        ? pair?.[0]
+        : zip
+          ? zipAnchor(p, angle)
+          : chooseAnchor(p, angle, 0, pitch)
   if (!zip && !a && p.k !== 3) {
+    if (p.castQueued) endGesture(p)
     p.miss = 0.24
     return
   }
@@ -451,21 +476,27 @@ function queueCast(p, mask, yaw, pitch, zip) {
   if (zip) p.vy = min(0, p.vy)
   p.travelYaw = angle
   p.pending = a
+  p.brace = pair?.[1] ?? null
+  p.braking = brake
+  p.brakeTicks = brake ? brakeDuration : 0
   p.zipPending = zip
   p.castQueued = !!p.retractTicks
   p.travelTicks = p.castQueued ? 0 : 1
   p.miss = 0
 }
 
-function connect(p, style, speed) {
+function connect(p, style) {
   const a = p.pending,
     yaw = p.travelYaw
   const valid =
     a && span(p, a) <= castReach + 0.01 && a.y > p.y + 0.1 && clear(p, a)
-  const zip = p.zipPending
+  const zip = p.zipPending,
+    brace = p.brace,
+    brake = p.braking,
+    ticks = p.brakeTicks
   const takeoff = p.ground || p.swimming
   endGesture(p)
-  if (!valid && !zip && p.k !== 3) {
+  if (!valid && !zip && !brake && p.k !== 3) {
     p.miss = 0.24
     return
   }
@@ -473,20 +504,25 @@ function connect(p, style, speed) {
   p.casts++
   if (zip) {
     p.pending = valid ? a : null
-    p.zipTicks = 8
-    p.zipCooldown = 22
+    p.zipTicks = zipDuration
+    p.zipCooldown = zipCooldown
     p.yaw = yaw
-    const pace = (p.k === 1 ? 24 : p.k === 2 ? 20 : 22) * speed
+    const pace = clamp(p.vx * sin(yaw) - p.vz * cos(yaw), 9, 21)
     p.vx = sin(yaw) * pace
     p.vz = -cos(yaw) * pace
-    p.vy = 8
+    p.vy = 12.2
     return
   }
+  p.braking = brake
+  p.brace = brace
+  p.brakeTicks = ticks
   if (p.k === 3) {
     p.gliding = true
     p.yaw = yaw
   } else p.rope = { ...a, len: span(p, a), age: 0 }
-  if (takeoff) {
+  if (brake) {
+    if (takeoff) p.vy = 0
+  } else if (takeoff) {
     p.vy = style.leap
     if (hypot(p.vx, p.vz) < 6) {
       p.vx = sin(yaw) * 8
@@ -518,21 +554,54 @@ function jump(p, style, dx, dz) {
   p.ground = p.wall = p.swimming = false
 }
 
-function travel(p, mask, tap, release, yaw, pitch, style, speed, dx, dz) {
-  if (p.retractTicks && !--p.retractTicks) p.retract = null
+function travel(p, mask, tap, release, yaw, pitch, style, dx, dz) {
+  if (p.retractTicks && !--p.retractTicks) p.retract = p.retractBrace = null
   if (p.zipTicks && !--p.zipTicks) retract(p)
+  if (p.brakeTicks) --p.brakeTicks
   const held = mask | tap
   const chord =
     !!(tap & (key.Shift | key.Space)) && held & key.Space && held & key.Shift
   // A new hold during the burst reserves a normal cast. Let the zip
   // retract first but keep its momentum and the fresh aim.
-  if (p.zipTicks && !chord && tap & key.Space && mask & key.Space) retract(p)
-  if (chord && !p.zipPending && !p.zipCooldown) {
-    if (p.rope || p.gliding || p.travelTicks) retract(p)
+  const press = !!(tap & key.Space)
+  const brake = !!(tap & key.Brake)
+  // The blast requires a real press while falling. A tap spends the
+  // impulse even if the board folds before it can finish deploying.
+  if (p.k === 3) {
+    if (p.bombTicks) --p.bombTicks
+    if (brake || chord) {
+      if (p.bombTicks && brake) p.vy = min(0, p.vy)
+      p.bombTicks = 0
+    } else if (
+      press &&
+      p.vy < 0 &&
+      !p.bombTicks &&
+      !p.ground &&
+      !p.swimming &&
+      !p.ledge &&
+      !p.climbing &&
+      !p.zipPending &&
+      !p.zipTicks &&
+      !p.braking
+    ) {
+      p.bombTicks = bombDuration
+      p.vy = 27
+      p.diving = false
+    }
+  }
+  if (press && !chord && (p.braking || (p.zipTicks && mask & key.Space)))
+    retract(p)
+  if (chord && !p.zipPending && p.zipCooldown < castTicks) {
+    // A second part of the chord during wind-up redirects the cast in
+    // progress. A line which is already taut has to reel in first.
+    if (p.rope || p.gliding) retract(p)
     queueCast(p, mask, yaw, pitch, true)
+  } else if (brake && !chord && !p.zipPending) {
+    if (p.rope || p.gliding || p.zipTicks || p.travelTicks) retract(p)
+    queueCast(p, mask, yaw, pitch, false, true)
   } else if (!p.zipTicks && !p.zipPending) {
     if (
-      tap & key.Space &&
+      press &&
       !chord &&
       !p.rope &&
       !p.gliding &&
@@ -542,15 +611,18 @@ function travel(p, mask, tap, release, yaw, pitch, style, speed, dx, dz) {
       queueCast(p, mask, yaw, pitch, false)
     else if (tap & key.Shift && !chord) jump(p, style, dx, dz)
     else if (
-      mask & key.Space &&
-      !(release & key.Space) &&
+      (p.braking || (mask & key.Space && !(release & key.Space))) &&
       p.travelTicks &&
       ++p.travelTicks >= castTicks
     )
-      connect(p, style, speed)
+      connect(p, style)
   } else if (p.zipPending && p.travelTicks && ++p.travelTicks >= castTicks)
-    connect(p, style, speed)
+    connect(p, style)
+  // A quick double tap makes one finite stop. Holding the second press
+  // through attachment instead makes release take effect immediately.
+  if (p.braking && (p.rope || p.gliding) && mask & key.Space) p.brakeTicks = 0
   if (
+    !p.brakeTicks &&
     !p.zipPending &&
     !p.zipTicks &&
     (!(mask & key.Space) || release & key.Space)
@@ -564,68 +636,97 @@ function travel(p, mask, tap, release, yaw, pitch, style, speed, dx, dz) {
   }
   if (!(mask & key.Shift) || release & key.Shift) p.jumpTicks = 0
   else if (p.jumpTicks && !(tap & key.Shift)) --p.jumpTicks
-  p.braking = !!((p.rope || p.gliding) && mask & key.S)
 }
 
 function ride(p, style, dx, dz, forward, mask, speed) {
-  const target = forward < 0 ? p.yaw : dx || dz ? atan2(dx, -dz) : p.yaw
+  const target = dx || dz ? atan2(dx, -dz) : p.yaw
   const turn = atan2(sin(target - p.yaw), cos(target - p.yaw))
   p.yaw += clamp(turn, -0.115, 0.115)
   p.bank = near(p.bank, clamp(turn * 1.8, -1, 1), 0.14)
   const boost = mask & key.Sprint
-  const braking = p.braking || forward < 0
+  const braking = p.braking
   const cruise =
-    (braking ? 2.5 : boost ? style.swing : forward ? 14 : 10.5) * speed
+    (braking ? 0 : boost ? style.swing : forward ? 14 : 10.5) * speed
   approach(
     p,
     sin(p.yaw) * cruise,
     -cos(p.yaw) * cruise,
-    (braking ? style.brake : 21) * step,
+    (braking ? style.brake * 2.4 : 21) * step,
   )
   const lift = p.lift > 0 && !p.diving && (braking || (boost && p.y < 120))
   if (lift) --p.lift
   const climb = p.diving ? -10 : lift ? (braking ? -0.9 : 4) : -1.8
-  p.vy = near(p.vy, climb, step * 16)
+  p.vy = near(p.vy, climb, step * (p.bombTicks ? gravity : 16))
 }
+// The fixed hook survives a blocked sight line. The exposed segment
+// bears on the near façade until the original hook is visible again.
+export function lineGuide(p, anchor) {
+  if (!anchor) return null
+  const hit = {}
+  if (clear(p, anchor, 1, hit) || !hit.h) return anchor
+  hit.y = max(hit.y, min(hit.h, anchor.y))
+  return hit
+}
+
 function swing(p, style, dx, dz, forward, mask, speed) {
-  const rope = p.rope,
-    brake = p.braking || forward < 0
+  const rope = p.rope
   rope.age += step
-  const x = rope.x - p.x,
-    y = rope.y - p.y,
-    z = rope.z - p.z
+  const guide = lineGuide(p, rope)
+  const x = guide.x - p.x,
+    y = guide.y - p.y,
+    z = guide.z - p.z
   const dist = hypot(x, y, z)
-  if (dist < 0.1) {
-    detach(p)
+  if (p.braking && p.brace) {
+    // Opposing reels arrest lateral speed. Higher hooks take more of
+    // the vertical load as the rider settles at the end of the stop.
+    const left = lineGuide(p, p.brace)
+    const leftSlope = (left.y - p.y) / max(0.1, span(p, left))
+    const support = clamp(leftSlope + y / max(0.1, dist), 0, 1)
+    approach(p, 0, 0, step * (52 + style.brake))
+    p.vy = near(p.vy, 0, step * (65 + support * 65))
+    rope.len = span(p, rope)
     return
   }
+  if (dist < 0.1) return
+  // The short grapple fires its winch once at latch. The heavy tendril
+  // builds traction only as the elastic link stretches under load.
+  const winch = p.k === 1 ? clamp((0.42 - rope.age) / 0.26, 0, 1) : 0
+  const draw = p.k === 2 ? clamp(rope.age / 0.26, 0.35, 1) : 1 + winch * 0.56
   const reel =
-    (brake ? 0 : forward || mask & key.Sprint ? style.reel : style.reel * 0.5) *
-    speed
-  if (brake) {
-    approach(p, 0, 0, step * style.brake)
-  } else {
-    // Tangential steering and the powered reel are independent. A slack
-    // line cannot influence speed other than taking up that slack.
-    const boost = mask & key.Sprint ? 1.35 : 1
-    const force = style.turn * step * boost
-    p.vx += dx * force
-    p.vz += dz * force
-  }
+    (forward > 0 || mask & key.Sprint ? style.reel * draw : 14 * winch) * speed
+  const force =
+    style.turn * step * (mask & key.Sprint ? 1.35 : 1) * (1 + winch * 0.6)
+  p.vx += dx * force
+  p.vz += dz * force
   limit(p, style.swing * speed)
-  rope.len = max(min(rope.len, 6), min(rope.len, dist + 0.38) - reel * step)
+  // Pay out at the bend instead of applying a large impulse as a new
+  // obstacle enters the line. Only the visible segment acts on the rider.
+  const hidden = guide === rope ? 0 : span(guide, rope)
+  const paid = hidden ? max(dist, rope.len - hidden) : rope.len
+  const minLength = p.k === 1 ? 3.6 : 6
+  const length = max(min(paid, minLength), min(paid, dist + 0.38) - reel * step)
+  rope.len = hidden + length
   const rx = x - p.vx * step,
     ry = y - p.vy * step,
     rz = z - p.vz * step
   const after = hypot(rx, ry, rz)
-  if (after > rope.len) {
-    const correction = (after - rope.len) / (after * step)
+  if (after > length) {
+    const stretch = after - length
+    let pull = stretch / step
+    const elastic = p.k === 2
+    if (elastic) {
+      const rate = -(p.vx * rx + p.vy * ry + p.vz * rz) / after + reel
+      // A damped spring permits two metres of give before the hard stop.
+      // Damping acts relative to the reel so the first catch feels heavy.
+      pull = max(0, (stretch - 2) / step, (stretch * 118 + rate * 8) * step)
+    }
+    const correction = pull / after
     p.vx += rx * correction
     p.vy += ry * correction
     p.vz += rz * correction
     // Remove any residual outward velocity even on a very tight arc.
     const outward = -(p.vx * rx + p.vy * ry + p.vz * rz) / (after * after)
-    if (outward > 0) {
+    if (!elastic && outward > 0) {
       p.vx += rx * outward
       p.vy += ry * outward
       p.vz += rz * outward
@@ -635,7 +736,9 @@ function swing(p, style, dx, dz, forward, mask, speed) {
     // The motor pays out if the rider hits their speed limit.
     rope.len = max(
       rope.len,
-      hypot(x - p.vx * step, y - p.vy * step, z - p.vz * step),
+      hidden +
+        hypot(x - p.vx * step, y - p.vy * step, z - p.vz * step) -
+        (elastic ? 2 : 0),
     )
   }
 }
@@ -670,7 +773,7 @@ export function integrate(p, input = {}) {
   // board, with a shallow sink until a landing or water entry.
   if (p.k === 3 && (p.ground || p.swimming)) p.lift = liftTicks
   if (canAct)
-    travel(p, mask, tap, release, yaw, input.pitch || 0, style, speed, dx, dz)
+    travel(p, mask, tap, release, yaw, input.pitch || 0, style, dx, dz)
   const casting = p.travelTicks || p.castQueued
   // Arrest a dive as soon as a valid surface is selected, including during
   // retrieval. No positive velocity or rope tension until connection.
@@ -704,11 +807,13 @@ export function integrate(p, input = {}) {
   const locked = p.lock > 0 || p.stun > 0 || p.grip >= 0
   p.diving =
     !!(active & key.Ctrl) &&
+    !p.bombTicks &&
     !casting &&
     !p.zipTicks &&
     !p.rope &&
     !p.ground &&
     (!p.gliding || p.diving || !!(tap & key.Ctrl))
+  const incomingY = p.vy
   if (!p.gliding && ((!p.ground && !p.swimming) || p.vy > 0)) {
     p.vy = max(
       -60,
@@ -719,8 +824,23 @@ export function integrate(p, input = {}) {
   if (p.gliding) ride(p, style, dx, dz, forward, active, speed)
   else if (p.rope) swing(p, style, dx, dz, forward, active, speed)
   else if (p.zipTicks) {
-    p.vx *= 0.987
-    p.vz *= 0.987
+    // Quick draw, accelerating haul, then a controlled release. Keep the
+    // sampled heading and low ballistic arc even if the camera turns.
+    const elapsed = zipDuration - p.zipTicks
+    const coast = max(0, 6 - p.zipTicks) / 5
+    const pace = ((p.k === 1 ? 29 : p.k === 2 ? 25 : 28) - 9 * coast) * speed
+    const force = elapsed < 5 ? 3.5 + elapsed * 0.4 : 2.3
+    // A side hook can bend the middle of the path by at most six
+    // degrees. The takeoff and exit heading belong to the player.
+    let heading = p.travelYaw
+    if (p.pending && elapsed && p.zipTicks > 1) {
+      const x = p.pending.x - p.x,
+        z = p.pending.z - p.z
+      const lateral =
+        (x * cos(heading) + z * sin(heading)) / max(1, hypot(x, z))
+      heading += 0.1 * lateral * sin((Math.PI * elapsed) / (zipDuration - 1))
+    }
+    approach(p, sin(heading) * pace, -cos(heading) * pace, force)
   } else if (!locked) {
     if (p.ground || p.swimming) {
       const pace =
@@ -734,14 +854,11 @@ export function integrate(p, input = {}) {
       )
     } else if (forward || side) {
       const top = max(12 * speed, hypot(p.vx, p.vz))
-      if (forward < 0 && p.vx * dx + p.vz * dz < 0)
-        approach(p, 0, 0, style.brake * step)
-      else approach(p, dx * top, dz * top, style.turn * step)
+      approach(p, dx * top, dz * top, style.turn * step)
     } else approach(p, 0, 0, 2 * step)
   } else if (p.stun && p.ground) approach(p, 0, 0, 18 * step)
   if (!p.gliding && !locked && hypot(p.vx, p.vz) > 0.2)
     p.yaw = atan2(p.vx, -p.vz)
   limit(p, 29)
-  move(p, dx, dz, active, style)
-  if (p.rope && !clear(p, p.rope)) retract(p)
+  move(p, dx, dz, active, style, incomingY)
 }

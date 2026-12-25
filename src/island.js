@@ -248,7 +248,7 @@ export const start = spawnLots
 // Trace a finite 3D segment through extruded polygon footprints. Visit bins
 // in traversal order. A sampled height at discrete intervals could let a
 // line or projectile pass through a thin sign, corner or stepped parapet.
-export function clear(a, b, offset = 1.0) {
+export function clear(a, b, offset = 1.0, hit = null) {
   const dx = b.x - a.x,
     dz = b.z - a.z,
     y = a.y + offset,
@@ -275,6 +275,9 @@ export function clear(a, b, offset = 1.0) {
     maxx = Math.max(a.x, b.x),
     minz = Math.min(a.z, b.z),
     maxz = Math.max(a.z, b.z)
+  // Most callers can stop at the first blocked edge in a bin. A cable
+  // guide or zip needs the nearest intersection on the segment instead.
+  let nearest = Infinity
   for (;;) {
     const list = bins.get(ix + 1000 * iz)
     if (list)
@@ -292,9 +295,18 @@ export function clear(a, b, offset = 1.0) {
             t = (ox * ez - oz * ex) / den
           if (t <= 0 || t >= endpoint || y + t * dy >= o.h - 1e-5) continue
           const f = (ox * dz - oz * dx) / den
-          if (f >= 0 && f <= 1) return false
+          if (f < 0 || f > 1) continue
+          if (!hit) return false
+          if (t < nearest || (t === nearest && hit.h < o.h)) {
+            nearest = t
+            hit.x = a.x + dx * t
+            hit.z = a.z + dz * t
+            hit.y = y + t * dy
+            hit.h = o.h
+          }
         }
       }
+    if (nearest <= Math.min(1, u, v)) return false
     if (Math.min(u, v) >= 1) return true
     if (u < v) {
       ix += sx
@@ -307,6 +319,73 @@ export function clear(a, b, offset = 1.0) {
 }
 
 export const castReach = 168
+// A zip aims low and ahead. Prefer the façade the rider actually faces,
+// then an exposed corner nearby. Open air has no invented attachment.
+export function zipAnchor(p, yaw) {
+  const dx = Math.sin(yaw),
+    dz = -Math.cos(yaw)
+  const reach = castReach * 0.96
+  const end = { x: p.x + reach * dx, y: p.y + 38, z: p.z + reach * dz }
+  const hit = {}
+  if (!clear(p, end, 1, hit) && hit.h && hit.y > p.y + 1.7)
+    return { x: hit.x, y: hit.y, z: hit.z }
+  const a = chooseAnchor(p, yaw, 0, 0.56)
+  if (!a) return null
+  const x = a.x - p.x,
+    z = a.z - p.z
+  return x * dx + z * dz > 0.54 * Math.hypot(x, z) ? a : null
+}
+
+// Pick opposite supports, with a bias toward open arms across the street.
+// When there is a gap on one side, widen the search using the perpendicular
+// axis. No pair can share a hook or pull from the same direction.
+export function brakeAnchors(p, yaw) {
+  const dx = Math.sin(yaw),
+    dz = -Math.cos(yaw)
+  const hooksNear = [null, null, null, null]
+  const costs = [Infinity, Infinity, Infinity, Infinity]
+  const center = index(p.x, p.z, 48)
+  for (let i = -4; i <= 4; i++)
+    for (let j = -4; j <= 4; j++) {
+      const row = hooks.get(center + i + 1000 * j)
+      if (!row) continue
+      for (const a of row) {
+        const x = a.x - p.x,
+          z = a.z - p.z
+        const d2 = x * x + z * z
+        const height = Math.min(28, a.y - p.y)
+        if (
+          height < 1.5 ||
+          d2 < 25 ||
+          d2 + height * height > castReach * castReach
+        )
+          continue
+        const side = z * dx - x * dz,
+          forward = x * dx + z * dz
+        const axis = Math.abs(side) >= Math.abs(forward) ? 0 : 2
+        const slot = axis + Number((axis ? forward : side) < 0)
+        const score =
+          Math.abs(axis ? side : forward) +
+          0.6 * Math.abs(Math.sqrt(d2) - 27) +
+          0.7 * Math.abs(height - 20)
+        const old = hooksNear[slot]
+        if (
+          score > costs[slot] ||
+          (score === costs[slot] &&
+            (a.x > old.x || (a.x === old.x && a.z >= old.z)))
+        )
+          continue
+        const target = { x: a.x, y: p.y + height, z: a.z }
+        if (!clear(p, target)) continue
+        hooksNear[slot] = target
+        costs[slot] = score
+      }
+    }
+  const [right, left, ahead, behind] = hooksNear
+  if (right && left) return [right, left]
+  if (ahead && behind) return [ahead, behind]
+  return null
+}
 // Score the actual points that can be seen from the casting hand. Direction
 // and useful height win over proximity. Ties use coordinates, so streaming
 // order and movement speed cannot change the selected surface.

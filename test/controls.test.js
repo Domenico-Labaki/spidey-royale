@@ -1,10 +1,15 @@
 import { test } from 'node:test'
 import assert from 'node:assert/strict'
-import { keyboard, moveKeys, inputCadence } from '../src/controls.js'
+import {
+  keyboard,
+  moveKeys,
+  inputCadence,
+  commandStream,
+} from '../src/controls.js'
 import { heroes, buttons } from '../src/fighters.js'
 import { Arena, integrate, interaction, waterline } from '../src/sim.js'
 import { start, battery, land, floor } from '../src/island.js'
-import { encode, decode } from '../src/wire.js'
+import { encode, decode, controls, readControls } from '../src/wire.js'
 
 const roster = [
   { k: 0, name: 'One' },
@@ -76,4 +81,51 @@ test('steady controls send at 10 Hz but frequent re-grapples and strikes send im
   assert.equal(send({ ...held, tap: buttons.Space }), true)
   assert.equal(send({ ...held, tap: buttons.M }), true)
   assert.equal(send({ ...held, tap: buttons.M }), true)
+})
+
+import { frameLimiter } from '../src/frame-rate.js'
+
+test('render clock budgets 60 frames without rounding down at fractional refresh rates', () => {
+  for (const hz of [30, 60, 90, 120, 144, 165, 240]) {
+    const allow = frameLimiter()
+    let frames = 0
+    for (let i = 0; i < hz * 10; i++) frames += +allow((i * 1000) / hz)
+    assert.equal(frames, Math.min(hz, 60) * 10)
+    assert.equal(allow(12000), true)
+    assert.equal(allow(12001), false)
+  }
+})
+
+test('double tap detection survives frame batching, resets and long swing transfers', () => {
+  const { Space, Brake, Shift } = buttons
+  for (const gap of [75, 200, 285, 286, 600]) {
+    const stream = commandStream()
+    stream.change(Space, 0, Space, 0, 0, 0)
+    stream.change(0, Space, 0, 0, 0, 50)
+    stream.change(Space, 0, Space, 1, 0, gap)
+    assert.equal(stream.sample(0, 0, 0).tap, Space)
+    const second = stream.sample(0, 0, 0)
+    assert.equal(second.tap, gap <= 285 ? Space | Brake : Space)
+    assert.equal(second.mask, Space)
+    assert.equal(second.yaw, 1)
+    assert.equal(readControls(controls(second)).tap, second.tap)
+    stream.reset()
+    stream.change(Space, 0, Space, 1, 0, gap + 5)
+    assert.ok(stream.sample().cancel)
+    assert.equal(stream.sample().tap, Space)
+  }
+  assert.equal(readControls(controls({ tap: Brake })), null)
+  assert.equal(readControls(controls({ mask: Brake })), null)
+  for (const first of [Space, Shift]) {
+    const stream = commandStream(),
+      second = first === Shift ? Space : Shift
+    stream.change(first, 0, first, 0, 0, 10)
+    stream.change(0, first, 0, 0, 0, 76)
+    stream.change(second, 0, second, 1, 0, 95)
+    assert.equal(stream.sample().tap, first)
+    const chord = stream.sample()
+    assert.equal(chord.tap, Space | Shift)
+    assert.equal(chord.release, first)
+    assert.equal(chord.mask, second)
+  }
 })

@@ -2,6 +2,7 @@ import { test } from 'node:test'
 import assert from 'node:assert/strict'
 import { Arena, dist, integrate } from '../src/sim.js'
 import {
+  banditHealth,
   heroes,
   buttons,
   routes,
@@ -32,7 +33,12 @@ test('bandits can join a human without becoming win contenders', () => {
   const g = new Arena(players, 'royale', 4, false)
   g.step([{ mask: buttons.Use, yaw: 0 }])
   assert.equal(g.actors[2].owner, -1)
+  assert.equal(g.actors[2].hp, 52)
   g.hurt(g.actors[0], g.actors[2], 42)
+  assert.equal(g.actors[2].hp, 10)
+  g.use(g.actors[0])
+  assert.equal(g.actors[2].owner, -1)
+  g.hurt(g.actors[0], g.actors[2], 10)
   g.step([{ mask: 0, tap: buttons.Use, yaw: 0 }])
   assert.equal(g.actors[2].owner, 0)
   g.actors[1].hp = 0
@@ -48,7 +54,8 @@ test('every player can recruit at spawn in a 10-player room', () => {
     k: i % 4,
   }))
   const g = new Arena(roster, 'royale', 99, false)
-  for (let i = 0; i < 10; i++) g.hurt(g.actors[i], g.actors[i + 10], 42)
+  for (let i = 0; i < 10; i++)
+    g.hurt(g.actors[i], g.actors[i + 10], banditHealth)
   g.step(roster.map((_, i) => ({ mask: buttons.Use, yaw: g.actors[i].yaw })))
   for (const p of g.actors.slice(0, 10))
     assert.ok(g.actors.some((a) => a.hench && a.owner === p.id))
@@ -61,7 +68,7 @@ test('a personal KO reserves the recruit, including across the network, without 
   const use = { mask: 0, tap: buttons.Use, yaw: 0 }
   const near = { x: me.x, y: me.y, z: me.z }
   Object.assign(rival, near)
-  g.hurt(me, first, 41)
+  g.hurt(me, first, banditHealth - 1)
   g.step([use, use])
   assert.equal(first.owner, -1)
   g.hurt(me, first, 1)
@@ -74,7 +81,7 @@ test('a personal KO reserves the recruit, including across the network, without 
     if (b.hp) g.hurt(me, b, 99)
     g.step([use])
     assert.equal(b.owner, 0)
-    assert.equal(b.hp, 42)
+    assert.equal(b.hp, banditHealth)
     assert.equal(b.downBy, -1)
   }
   decode(encode(g, 1, last), other, 1)

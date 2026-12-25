@@ -1,5 +1,12 @@
 import { test } from 'node:test'
 import assert from 'node:assert/strict'
+import {
+  brakeDuration,
+  bombDuration,
+  zipDuration,
+  zipCooldown,
+  lineGuide,
+} from '../src/motion.js'
 import { Arena, dt, integrate } from '../src/sim.js'
 import { buttons, heroes } from '../src/fighters.js'
 import { cameraKeys, keyboard } from '../src/controls.js'
@@ -86,7 +93,7 @@ test('running, swinging and gliding respect lower speed limits without losing th
   }
 })
 
-test('a wall cuts a swing or glide even with travel held, then permits an explicit climb', () => {
+test('a wall preserves a held swing or glide, routes a blocked line and leaves climbing manual', () => {
   for (const [k] of heroes.entries()) {
     const a = solo(k)
     Object.assign(a, {
@@ -99,19 +106,19 @@ test('a wall cuts a swing or glide even with travel held, then permits an explic
     })
     if (k === 3) a.gliding = true
     else a.rope = { x: a.x, y: 65, z: start.z - 20, len: 55, age: 0.1 }
-    integrate(a, { mask: flight, yaw: 0 })
-    assert.ok(a.wall && !a.rope && !a.gliding && !a.climbing)
-    assert.ok(
-      a.vy <= 0 && a.y <= 25 && a.vx === 0 && a.vz === 0 && a.z > start.b,
-    )
-    const stop = a.z
+    const hook = a.rope && coord(a.rope)
     for (let i = 0; i < 40; i++) {
-      const y = a.y
       integrate(a, { mask: flight, yaw: 0 })
-      assert.ok(a.wall && !a.rope && !a.gliding && !a.climbing)
-      assert.ok(a.y <= y && a.z === stop)
+      assert.ok(a.wall && !a.climbing && !a.ledge && !a.retractTicks)
+      assert.ok(a.z > start.b && a.y > floor(a.x, a.z) && a.y < 26.1)
+      if (k === 3) assert.ok(a.gliding)
+      else {
+        assert.deepEqual(coord(a.rope), hook)
+        const guide = lineGuide(a, a.rope)
+        assert.ok(Math.abs(guide.z - start.b) < 0.001)
+      }
     }
-    assert.equal(a.y, floor(a.x, a.z))
+    assert.ok(a.vy <= 0)
     for (let i = 0; i < 10; i++) integrate(a, { mask: climb, yaw: 0 })
     assert.ok(a.climbing && a.vy > 0 && a.z > start.b)
     integrate(a, { mask: buttons.W, yaw: 0 })
@@ -299,10 +306,19 @@ test('a committed directional zip uses the press heading for every facing and bo
         frames(p, Shift | Space | mask, 1, yaw)
         assert.ok(p.zipPending)
         for (let i = 0; i < 9 && !p.zipTicks; i++) frames(p, 0, 1, -1)
-        assert.equal(p.zipTicks, 8)
+        assert.equal(p.zipTicks, zipDuration)
         const heading = yaw + (Math.PI * angle) / 4
-        assert.ok(p.vx * Math.sin(heading) - p.vz * Math.cos(heading) > 18)
-        assert.ok(p.vy > 0 && p.vy < 8)
+        const along = () => p.vx * Math.sin(heading) - p.vz * Math.cos(heading)
+        const firstSpeed = along()
+        assert.ok(firstSpeed > 10)
+        assert.ok(p.vy > 0 && p.vy < 12)
+        frames(p, 0, 5, -1)
+        assert.ok(along() >= 24 && along() > firstSpeed + 6)
+        assert.ok(
+          Math.abs(p.vx * Math.cos(heading) + p.vz * Math.sin(heading)) <
+            0.11 * along(),
+        )
+        assert.ok(p.y > start.h && p.y < start.h + 2.1)
         assert.equal(p.casts, 1)
         frames(p, Shift | Space, 18)
         assert.equal(p.casts, 1)
@@ -425,7 +441,12 @@ test('glider boost and braking draw from the same lift budget through remounts',
   const before = p.lift
   frames(p, 0)
   assert.ok(!p.gliding)
-  frames(p, buttons.Space | buttons.S, 12)
+  integrate(p, {
+    mask: buttons.Space,
+    tap: buttons.Space | buttons.Brake,
+    yaw: 0,
+  })
+  frames(p, buttons.Space, 12)
   assert.ok(p.braking && p.lift < before)
   frames(p, flight | buttons.Sprint, 180)
   assert.equal(p.lift, 0)
@@ -433,7 +454,7 @@ test('glider boost and braking draw from the same lift budget through remounts',
   frames(p, flight | buttons.Sprint, 30)
   assert.ok(p.y < y)
 })
-test('reverse steering slows the approach without swapping lines, while a coast preserves its heading', () => {
+test('S steers back without a brake, a second line or an anchor change', () => {
   for (const [k] of heroes.entries()) {
     const p = solo(k)
     for (let i = 0; i < 14; i++) integrate(p, { mask: flight, yaw: 0 })
@@ -441,8 +462,9 @@ test('reverse steering slows the approach without swapping lines, while a coast 
     const anchor = p.rope && coord(p.rope)
     for (let i = 0; i < 11; i++)
       integrate(p, { mask: buttons.S | buttons.Space, yaw: 0 })
-    assert.ok(Math.hypot(p.vx, p.vz) < before * 0.75)
-    assert.ok(p.vz < 0)
+    assert.ok(!p.braking && !p.brace && !p.brakeTicks)
+    assert.ok(p.vz > -before && p.vz < 0)
+    if (k === 3) assert.ok(Math.abs(p.yaw) > 0.8)
     if (anchor) assert.deepEqual(coord(p.rope), anchor)
   }
 })
@@ -461,7 +483,7 @@ test('the constraint lets a slack line fall freely and a taut one removes outwar
       len: p === slack ? 40 : 20,
       age: 0.8,
     }
-    integrate(p, { mask: buttons.S | buttons.Space, yaw: 0 })
+    integrate(p, { mask: buttons.Space, yaw: 0 })
   }
   assert.ok(Math.abs(slack.vy + 7.6) < 1e-6)
   assert.ok(Math.abs(taut.vy) < 1e-6)
@@ -478,7 +500,7 @@ test('a fresh Space hold during a zip waits through retrieval then casts with th
       yaw: 0,
     })
     frames(p, 0, 4)
-    assert.equal(p.zipTicks, 8)
+    assert.equal(p.zipTicks, zipDuration)
     frames(p, buttons.Space)
     assert.ok(!p.zipTicks && p.castQueued && p.retractTicks === 3)
     const target = p.pending
@@ -487,4 +509,204 @@ test('a fresh Space hold during a zip waits through retrieval then casts with th
     if (k !== 3) assert.deepEqual(coord(p.rope), target)
     else assert.ok(p.gliding)
   }
+})
+
+test('a committed zip accelerates, carries momentum on release and accepts the next cast during recovery', () => {
+  for (const [k] of heroes.entries()) {
+    const p = solo(k)
+    Object.assign(p, { x: 3500, y: 310, z: 7200, ground: false, vy: -40 })
+    const chord = {
+      mask: 0,
+      tap: buttons.Shift | buttons.Space,
+      release: buttons.Shift | buttons.Space,
+      yaw: 0,
+    }
+    integrate(p, chord)
+    assert.ok(p.zipPending && !p.zipTicks)
+    frames(p, 0, 4)
+    const launch = -p.vz
+    frames(p, 0, 5)
+    const peak = -p.vz
+    frames(p, 0, zipDuration - 6)
+    assert.ok(peak > launch && -p.vz < peak && -p.vz >= 16)
+    assert.ok(7200 - p.z > 9 && 7200 - p.z < 14)
+    frames(p, 0)
+    assert.ok(!p.zipTicks && p.retractTicks && -p.vz > 15)
+    frames(p, 0, zipCooldown - zipDuration - 5)
+    integrate(p, chord)
+    assert.ok(p.zipPending && p.zipCooldown === 4)
+    frames(p, 0, 4)
+    assert.equal(p.casts, 2)
+    assert.equal(p.zipTicks, zipDuration)
+  }
+})
+
+test('a head-on zip never tunnels through the wall or drops the active burst', () => {
+  for (let k = 0; k < 4; k++) {
+    const p = solo(k)
+    Object.assign(p, { z: start.b + 0.55, y: 25, ground: false })
+    frames(p, buttons.Shift | buttons.Space)
+    frames(p, 0, 3)
+    for (let t = zipDuration; t > 0; t--) {
+      frames(p, 0)
+      assert.equal(p.zipTicks, t)
+      assert.ok(p.wall && !p.climbing && !p.ledge)
+      assert.ok(p.z >= start.b + 0.259 && p.y < 27)
+    }
+  }
+})
+
+test('two short taps give a finite balanced stop and retract both strands', () => {
+  for (let k = 0; k < 4; k++) {
+    const p = solo(k)
+    frames(p, flight, 12)
+    frames(p, 0)
+    const v = Math.hypot(p.vx, p.vz)
+    assert.ok(v > 10)
+    integrate(p, {
+      mask: 0,
+      tap: buttons.Space,
+      release: buttons.Space,
+      yaw: 0,
+    })
+    integrate(p, {
+      mask: 0,
+      tap: buttons.Space | buttons.Brake,
+      release: buttons.Space,
+      yaw: 0,
+    })
+    assert.ok(p.braking && p.brakeTicks === brakeDuration)
+    frames(p, 0, brakeDuration - 1)
+    assert.ok(p.braking && Math.hypot(p.vx, p.vz) < 1)
+    if (k !== 3) {
+      assert.ok(p.rope && p.brace)
+      assert.notDeepEqual(coord(p.rope), coord(p.brace))
+      assert.ok(Math.abs(p.vy) < 0.1)
+    } else assert.ok(p.gliding && !p.brace)
+    frames(p, 0)
+    assert.ok(!p.braking && !p.rope && !p.brace && !p.gliding)
+    if (k !== 3) assert.ok(p.retract && p.retractBrace)
+    frames(p, 0, 3)
+    assert.ok(!p.retract && !p.retractBrace)
+  }
+})
+
+test('holding the second tap holds both anchors until release, stun or cancellation', () => {
+  for (const end of ['release', 'stun', 'cancel']) {
+    const p = solo()
+    frames(p, flight, 14)
+    frames(p, 0)
+    integrate(p, {
+      mask: buttons.Space,
+      tap: buttons.Space | buttons.Brake,
+      yaw: 0,
+    })
+    frames(p, buttons.Space, 10)
+    const right = coord(p.rope),
+      left = coord(p.brace)
+    frames(p, buttons.Space | buttons.S, 28, Math.PI)
+    assert.deepEqual(coord(p.rope), right)
+    assert.deepEqual(coord(p.brace), left)
+    assert.ok(p.braking && !p.brakeTicks && p.vy === 0)
+    if (end === 'stun') p.stun = 0.2
+    integrate(p, {
+      mask: end === 'release' ? 0 : buttons.Space,
+      cancel: end === 'cancel',
+      yaw: 0,
+    })
+    assert.ok(!p.braking && !p.rope && !p.brace && !p.brakeTicks)
+    if (end === 'release') assert.ok(p.retract && p.retractBrace)
+    else assert.ok(!p.retract && !p.retractBrace)
+  }
+})
+
+test('under the same falling load, a grapple winches first and the heavy link stretches before rebounding', () => {
+  const [web, cat, venom] = [0, 1, 2].map((k) =>
+    Object.assign(solo(k), {
+      x: 3500,
+      z: 7200,
+      y: 90,
+      vy: -25,
+      ground: false,
+      held: buttons.Space,
+      rope: { x: 3500, z: 7180, y: 110, age: 0, len: Math.sqrt(800) },
+    }),
+  )
+  const stretch = (p) =>
+    Math.hypot(p.x - p.rope.x, p.y - p.rope.y, p.z - p.rope.z) - p.rope.len
+  for (const p of [web, cat, venom]) frames(p, flight)
+  assert.ok(web.vy > 0 && cat.vy > web.vy + 5)
+  assert.ok(venom.vy < -10 && stretch(venom) > 0.3)
+  assert.ok(stretch(web) < 1e-5 && stretch(cat) < 1e-5)
+  let peak = 0
+  for (let i = 0; i < 16; i++) {
+    frames(venom, flight)
+    peak = Math.max(peak, stretch(venom))
+  }
+  assert.ok(
+    venom.vy > 10 && peak > 1 && peak <= 2.001 && stretch(venom) < peak * 0.5,
+  )
+})
+
+test('a falling glider launches from one tap, and deploying the board keeps its upward momentum', () => {
+  for (const hold of [true, false]) {
+    const p = Object.assign(solo(3), {
+      x: 3500,
+      y: 90,
+      z: 7200,
+      vy: -30,
+      ground: false,
+    })
+    const input = hold ? buttons.Space : 0
+    integrate(p, {
+      mask: input,
+      tap: buttons.Space,
+      release: hold ? 0 : buttons.Space,
+    })
+    assert.ok(p.bombTicks === bombDuration && p.vy > 24)
+    frames(p, input, 4)
+    assert.equal(p.gliding, hold)
+    assert.ok(p.vy > 17 && p.y > 93)
+    frames(p, input, 11)
+    assert.ok(p.y > 97 && !p.bombTicks)
+    frames(p, input, 18)
+    assert.ok(p.vy < 0 && !p.bombTicks)
+    frames(p, 0)
+    frames(p, buttons.Space)
+    assert.equal(p.bombTicks, bombDuration)
+    assert.ok(p.vy > 24)
+  }
+})
+
+test('bomb lift never auto-repeats, damages a nearby rival, or fires on a zip, brake, ground or ascent', () => {
+  const g = duel(3),
+    [p, q] = g.actors
+  Object.assign(p, { y: start.h + 2, vy: -20, ground: false })
+  g.step([{ mask: buttons.Space }])
+  assert.ok(p.bombTicks === bombDuration && p.vy > 24)
+  for (let i = 0; i < 40; i++) g.step([{ mask: buttons.Space }])
+  assert.ok(!p.bombTicks && p.vy < 0 && p.gliding && q.hp === 200)
+  for (const [ground, vy, tap] of [
+    [true, 0, 0],
+    [false, 8, 0],
+    [false, -22, buttons.Shift],
+    [false, -22, buttons.Brake],
+  ]) {
+    const b = Object.assign(solo(3), {
+      ground,
+      vy,
+      y: start.h + (ground ? 0 : 4),
+    })
+    integrate(b, { mask: buttons.Space, tap: buttons.Space | tap })
+    assert.equal(b.bombTicks, 0)
+  }
+  const b = Object.assign(solo(3), { ground: false, vy: -4, y: start.h + 5 })
+  integrate(b, { mask: 0, tap: buttons.Space, release: buttons.Space })
+  integrate(b, { mask: buttons.Space, tap: buttons.Space | buttons.Brake })
+  assert.ok(b.braking && !b.bombTicks && b.vy <= 0)
+  const c = Object.assign(solo(3), { ground: false, vy: -4, y: start.h + 5 })
+  frames(c, buttons.Space)
+  c.stun = 0.1
+  frames(c, buttons.Space)
+  assert.ok(!c.bombTicks && !c.gliding && !c.travelTicks)
 })

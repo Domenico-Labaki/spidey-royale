@@ -13,7 +13,7 @@ import {
   clear,
 } from '../src/island.js'
 import { buttons as key } from '../src/fighters.js'
-import { initialMotion, integrate } from '../src/motion.js'
+import { initialMotion, integrate, zipDuration } from '../src/motion.js'
 
 const seed = 421
 const random = dice(seed)
@@ -39,7 +39,9 @@ const commands = [
   key.S | key.Space,
   0,
 ]
-let casts = 0
+let casts = 0,
+  stopsMade = 0,
+  launches = 0
 for (let route = 0; route < routes; route++) {
   const roof = spawnLots[Math.floor(random() * spawnLots.length)]
   const p = {
@@ -65,13 +67,26 @@ for (let route = 0; route < routes; route++) {
             : key.Shift
           : key.Climb | key.Sprint)
     const before = p.y
-    integrate(p, { mask, yaw })
+    if (tick % 90 === 45 && !p.ledge && !p.zipPending && !p.wall) {
+      const hold = (route + tick) % 3 === 0
+      mask = hold ? key.Space : 0
+      integrate(p, {
+        mask,
+        yaw,
+        tap: key.Space | key.Brake,
+        release: hold ? 0 : key.Space,
+      })
+      if (p.braking) stopsMade++
+    } else integrate(p, { mask, yaw })
+    if (p.zipTicks === zipDuration) launches++
     const surface = floor(p.x, p.z)
     if (
       !Number.isFinite(p.x + p.y + p.z + p.vx + p.vy + p.vz) ||
       (p.y < surface - 0.001 && (surface > 0 || land(p.x, p.z))) ||
       p.vy > 30 ||
       p.vy < -60.1 ||
+      (p.brace && (!p.braking || !(p.pending || p.rope))) ||
+      (p.retractBrace && !p.retractTicks) ||
       p.y - before > 1.3
     )
       assert.fail(
@@ -80,7 +95,14 @@ for (let route = 0; route < routes; route++) {
   }
   casts += p.casts
 }
-console.log({ seed, routes, ticks: routes * ticksPerRoute, casts })
+console.log({
+  seed,
+  routes,
+  ticks: routes * ticksPerRoute,
+  casts,
+  stopsMade,
+  launches,
+})
 
 // In streamed districts, geometry order and wire rounding must not change
 // the usable target. Check misses as well as successful surface casts.

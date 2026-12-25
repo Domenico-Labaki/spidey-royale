@@ -14,7 +14,8 @@ import {
 } from '../src/wire.js'
 import { Arena, integrate } from '../src/sim.js'
 import { InputQueue } from '../server/inputs.js'
-import { routes } from '../src/fighters.js'
+import { zipDuration, zipCooldown } from '../src/motion.js'
+import { buttons, routes } from '../src/fighters.js'
 
 // Exercise the real host message handlers without opening ports, waiting for
 // the ring timer or writing leaderboard results to an external database.
@@ -206,7 +207,7 @@ test('the server accepts climb and power through a single v6 input frame', () =>
 
 test('old clients must reload before using the new simulation', () => {
   const h = harness()
-  for (const v of [1, 2, 3, 4, 5, undefined]) {
+  for (const v of [1, 2, 3, 4, 5, 6, undefined]) {
     const ws = h.player('quick', { protocol: v })
     assert.equal(ws.status, 4000)
     assert.match(ws.reason, /Refresh/)
@@ -493,6 +494,9 @@ test('world extrema, queued recast, retrieval, ledge and dive flags restore and 
       ...edge,
       rope: { ...edge, len: 106.25, age: 9 },
       retract: { ...edge, fraction: 0.6 },
+      brace: edge,
+      retractBrace: edge,
+      brakeTicks: 17,
       retractTicks: 2,
       castQueued: true,
       zipPending: true,
@@ -522,6 +526,9 @@ test('world extrema, queued recast, retrieval, ledge and dive flags restore and 
   for (const actor of copy.actors) {
     assert.equal(actor.rope.len, 106.25)
     assert.deepEqual(actor.retract, { ...edge, fraction: 0.6 })
+    assert.deepEqual(actor.brace, edge)
+    assert.deepEqual(actor.retractBrace, edge)
+    assert.equal(actor.brakeTicks, 17)
     assert.deepEqual(actor.pending, edge)
     assert.equal(actor.travelTicks, 4)
     assert.equal(actor.travelYaw, -0.45)
@@ -537,6 +544,9 @@ test('world extrema, queued recast, retrieval, ledge and dive flags restore and 
     Object.assign(p, {
       rope: null,
       retract: null,
+      retractBrace: null,
+      brace: null,
+      brakeTicks: 0,
       retractTicks: 0,
       castQueued: false,
       zipPending: false,
@@ -556,6 +566,9 @@ test('world extrema, queued recast, retrieval, ledge and dive flags restore and 
   assert.equal(me.zipCooldown, 0)
   for (const actor of copy.actors) {
     assert.equal(actor.retract, null)
+    assert.equal(actor.brace, null)
+    assert.equal(actor.retractBrace, null)
+    assert.equal(actor.brakeTicks, 0)
     assert.equal(actor.pending, null)
     assert.equal(actor.castQueued, false)
     assert.equal(actor.zipPending, false)
@@ -800,7 +813,7 @@ test('a short Space tap retracts before latch with no lift or stored cast', () =
   }
 })
 
-test('brake uses back while held, then release and rapid recast preserve both visual targets until retrieval finishes', () => {
+test('back steers on a single line, then release and rapid recast preserve both visual targets until retrieval finishes', () => {
   const { h, a, g, me } = privatePair()
   g.actors.length = 2
   const replica = new Arena(
@@ -829,7 +842,7 @@ test('brake uses back while held, then release and rapid recast preserve both vi
   assert.ok(anchor)
   a.binary({ seq: 6, mask: 18, yaw: 2 })
   h.tick()
-  assert.equal(remote().braking, true)
+  assert.equal(remote().braking, false)
   assert.equal(me.rope, anchor)
   a.binary({ seq: 7, mask: 0, release: 16, yaw: 2 })
   a.binary({ seq: 8, mask: 16, tap: 16, yaw: -0.33 })
@@ -881,20 +894,20 @@ test('Shift jumps on press and both orders of the zip chord transmit frozen aim,
     assert.equal(me.jumpTicks, 0)
     a.binary({ seq: 3, mask: 0, tap: 0, release: 48, yaw: -1.2 })
     for (let i = 0; i < 9 && !me.zipTicks; i++) h.tick()
-    assert.equal(me.zipTicks, 8)
-    assert.equal(me.zipCooldown, 22)
+    assert.equal(me.zipTicks, zipDuration)
+    assert.equal(me.zipCooldown, zipCooldown)
     assert.equal(me.rope, null)
     assert.equal(me.casts, 1)
     assert(Math.abs(Math.atan2(me.vx, -me.vz) - 0.25) < 0.001)
     for (const id of [0, 1]) {
       decode(encode(g, id), replica, id)
       const p = replica.actors[0]
-      assert.equal(p.zipTicks, 8)
+      assert.equal(p.zipTicks, zipDuration)
       assert.equal(p.zipPending, false)
       assert.equal(p.travelYaw, 0.25)
-      if (id === 0) assert.equal(p.zipCooldown, 22)
+      if (id === 0) assert.equal(p.zipCooldown, zipCooldown)
     }
-    for (let i = 0; i < 8; i++) h.tick()
+    for (let i = 0; i < zipDuration; i++) h.tick()
     assert.equal(me.zipTicks, 0)
     assert.equal(me.retractTicks, 3)
     assert.equal(me.casts, 1)
@@ -1036,4 +1049,83 @@ test('compact flight snapshots reset idle combat clocks without dropping serial 
   Object.assign(p, { damage: 0, kills: 0, place: 0 })
   decode(encode(g, 0), copy, 0)
   assert.equal(q.damage + q.kills + q.place, 0)
+})
+
+test('two Space taps survive network batching and hold the same two points on both screens', () => {
+  const { a, h, me, g } = privatePair()
+  g.actors.length = 2
+  const users = a.last('start').users
+  const replicas = users.map(
+    () => new Arena(users, 'royale', a.last('start').seed, false),
+  )
+  const { Space, Brake } = buttons
+  a.binary({ mask: 0, tap: Space, release: Space, yaw: 0 })
+  a.binary({ mask: 0, tap: Space | Brake, release: Space, yaw: 0 })
+  let locked = 0,
+    reeling = 0
+  for (let i = 0; i < 26; i++) {
+    h.tick()
+    if (me.rope && me.brace) {
+      locked++
+      assert.ok(me.braking)
+      assert.ok(Math.hypot(me.rope.x - me.brace.x, me.rope.z - me.brace.z) > 1)
+    }
+    if (me.retractBrace) reeling++
+    for (const [id, client] of replicas.entries()) {
+      decode(encode(g, id), client, id)
+      const shown = client.actors[0]
+      assert.equal(shown.brakeTicks, me.brakeTicks)
+      assert.equal(shown.braking, me.braking)
+      for (const name of ['brace', 'retractBrace']) {
+        if (me[name])
+          for (const axis of ['x', 'y', 'z'])
+            assert.ok(
+              Math.abs(me[name][axis] - shown[name][axis]) <
+                (id ? 0.051 : 0.001),
+            )
+        else assert.equal(shown[name], null)
+      }
+    }
+  }
+  assert.ok(locked >= 6)
+  assert.ok(reeling > 0)
+  assert.ok(!me.rope && !me.brace && !me.braking)
+})
+
+test('a descending rider can tap for lift again after the apex, and both clients see one impulse per press', () => {
+  const actors = [
+    { name: 'Pilot', k: 3 },
+    { name: 'Spotter', k: 2 },
+  ]
+  const g = new Arena(actors, 'royale', 421, false)
+  const peers = actors.map(() => new Arena(actors, 'royale', 421, false))
+  g.actors.length = 2
+  const p = g.actors[0]
+  p.y += 10
+  p.vy = -8
+  p.ground = false
+  const tap = () => ({
+    mask: 0,
+    tap: buttons.Space,
+    release: buttons.Space,
+    yaw: 0,
+  })
+  let impulses = 0,
+    height = p.y
+  for (let i = 0; i < 45; i++) {
+    const before = p.vy
+    g.step([[0, 5, 22].includes(i) ? tap() : { mask: 0, yaw: 0 }])
+    if (p.vy > before + 10) {
+      assert.ok(before < 0)
+      impulses++
+    }
+    for (const [id, world] of peers.entries()) {
+      decode(encode(g, id), world, id)
+      assert.equal(world.actors[0].bombTicks, p.bombTicks)
+      assert.equal(world.actors[0].hp, 200)
+    }
+  }
+  assert.equal(impulses, 2)
+  assert.ok(p.y > height + 10)
+  assert.equal(p.bombTicks, 0)
 })

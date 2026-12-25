@@ -28,6 +28,8 @@ function requested(rooms) {
       include(actor, actor.hp ? loadRadius : clearance)
       include(actor.rope, clearance)
       include(actor.retract, clearance)
+      include(actor.brace, clearance)
+      include(actor.retractBrace, clearance)
       include(actor.pending, clearance)
       include(actor.ledge, clearance)
     }

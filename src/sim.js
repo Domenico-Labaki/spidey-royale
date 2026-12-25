@@ -10,7 +10,7 @@ import {
   clamp,
 } from './island.js'
 import { createCityEvents, visit, trigger, absorb, marks } from './discovery.js'
-import { heroes, buttons as key } from './fighters.js'
+import { banditHealth, heroes, buttons as key } from './fighters.js'
 import { integrate, initialMotion, detach, resumeTravel } from './motion.js'
 import {
   combatState,
@@ -79,7 +79,7 @@ export function actor(id, name, k, b, bot = false, hench = false) {
     vx: 0,
     vy: 0,
     vz: 0,
-    hp: hench ? 42 : heroes[k].hp,
+    hp: hench ? banditHealth : heroes[k].hp,
     ...initialMotion(),
     ...combatState(),
     ground: true,
@@ -208,7 +208,7 @@ export class Arena {
         .filter((a) => canRecruit(p, a))
         .sort((a, b) => dist(p, a) - dist(p, b))[0]
       Object.assign(q, combatState(), {
-        hp: 42,
+        hp: banditHealth,
         downBy: -1,
         owner: p.id,
         brain: 0,

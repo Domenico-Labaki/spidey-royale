@@ -1,4 +1,6 @@
 import * as T from 'three'
+import { propulsion } from './propulsion.js'
+import { accents, weather, trails } from './cinematic.js'
 import { beacons, waypoint } from './beacons.js'
 import { city, halo } from './city.js'
 import { rig, fighterScale, henchmanScale } from './rig.js'
@@ -7,6 +9,7 @@ import { heroes, buttons, actionDuration, contactTime } from './fighters.js'
 import { followCamera } from './follow-camera.js'
 import { smooth } from './choreography.js'
 import { sampleCast } from './traversal.js'
+import { strand, drawCable } from './tethers.js'
 import { predictLanding } from './landing.js'
 import { nameplate } from './markers.js'
 import { dist, waterline } from './sim.js'
@@ -85,19 +88,9 @@ export function view(canvas, overlay) {
     }),
   )
   scene.add(sparks)
-  const ring = new T.Mesh(
-    new T.CylinderGeometry(1, 1, 340, 96, 1, true),
-    new T.ShaderMaterial({
-      transparent: true,
-      depthWrite: false,
-      side: T.DoubleSide,
-      vertexShader:
-        'varying vec2 u;void main(){u=uv;gl_Position=projectionMatrix*modelViewMatrix*vec4(position,1.);}',
-      fragmentShader:
-        'varying vec2 u;void main(){float l=step(.94,fract(u.y*45.));gl_FragColor=vec4(.97,.05,.29,.13+.13*l);}',
-    }),
-  )
-  scene.add(ring)
+  const storm = weather(scene)
+  const streaks = trails(scene)
+  const effects = accents(ctx)
   // A depth-tested decal stays on the actual roof, even when the camera
   // rotates behind a different building.
   const ink = document.createElement('canvas')
@@ -156,6 +149,7 @@ export function view(canvas, overlay) {
     gpu.setSize(w, h, false)
     overlay.width = w
     overlay.height = h
+    effects.resize(w, h)
   }
   resize()
   window.addEventListener('resize', resize)
@@ -166,7 +160,10 @@ export function view(canvas, overlay) {
     }
     age += dt
     camReady = false
-    ring.visible = landing.visible = false
+    landing.visible = false
+    storm.clear()
+    streaks.clear()
+    effects.clear()
     missions.hide()
     for (const m of models) m.group.visible = m.root.visible = false
     camera.fov = 56
@@ -213,25 +210,7 @@ export function view(canvas, overlay) {
       transparent: true,
       depthWrite: false,
     })
-  const fx = []
-  function burst(a, k, boom = false) {
-    const col = heroes[k].glow
-    fx.push({ x: a.x, y: a.y + fighterScale, z: a.z, age: 0, col, boom })
-  }
-  function shield(a) {
-    fx.push({
-      x: a.x,
-      y: a.y + fighterScale,
-      z: a.z,
-      age: 0,
-      col: '#68ddff',
-      shield: true,
-    })
-  }
   const boom = followCamera(camera, floor, waterline)
-  const ropeMat = [0xeaffff, 0x8dcfff, 0x8772ec, 0xb5ff99].map(
-    (color) => new T.LineBasicMaterial({ color }),
-  )
   const pulseMat = heroes.map(
     (q) =>
       new T.LineBasicMaterial({
@@ -255,32 +234,6 @@ export function view(canvas, overlay) {
     line.visible = false
     return line
   }
-  function drawCable(line, socket, cast) {
-    const { anchor: end, fraction, reel, draw } = cast
-    line.visible = !!end && fraction > 0
-    if (!line.visible) return
-    const attr = line.geometry.attributes.position
-    socket.getWorldPosition(tmp)
-    // A small wave travels down the extending strand. Under tension the
-    // line straightens completely. The last vertex never passes the tip.
-    const ripple = (reel ? 0.105 : draw ? 0.054 : 0) * sin(PI * fraction)
-    for (let i = 0; i < attr.count; i++) {
-      const u = i / (attr.count - 1),
-        along = fraction * u
-      const sway = sin(PI * u) * ripple
-      attr.setXYZ(
-        i,
-        tmp.x +
-          (end.x - tmp.x) * along +
-          sway * cos(PI * (u * 4 - fraction * 3)),
-        tmp.y + (end.y - tmp.y) * along - sway,
-        tmp.z +
-          (end.z - tmp.z) * along +
-          sway * sin(PI * (u * 4 - fraction * 3)),
-      )
-    }
-    attr.needsUpdate = true
-  }
   const destination = new V()
   function strikeTrace(m, a, clip, enemy) {
     const pulse = m.pulse
@@ -293,6 +246,7 @@ export function view(canvas, overlay) {
     tip.getWorldPosition(tmp)
     destination.copy(enemy)
     destination.y += clamp(0.5 * clip.height, 0.28, 0.87)
+    effects.contact(a, tmp, destination)
     if (tmp.distanceToSquared(destination) < 0.035) return
     // The short taper bridges fast moving targets at the server-confirmed
     // contact, and naturally contracts back to the launching wrist.
@@ -322,7 +276,8 @@ export function view(canvas, overlay) {
   function init(g, id) {
     for (const m of models) {
       scene.remove(m.group)
-      for (const line of [m.line, m.pulse]) line.geometry.dispose()
+      for (const line of [m.line, m.second, m.pulse]) line.geometry.dispose()
+      m.booster?.dispose()
       m.dispose()
     }
     session = g
@@ -331,17 +286,20 @@ export function view(canvas, overlay) {
       const model = rig(a.k, a.hench, a.id === id),
         group = new T.Group(),
         shadow = new T.Mesh(shadowGeo, shadowMat)
-      const line = cable(ropeMat[a.k], 10),
+      const line = strand(a.k),
+        second = strand(a.k),
         pulse = cable(pulseMat[a.k], 13)
-      group.add(model.root, shadow, line, pulse)
+      group.add(model.root, shadow, line, second, pulse)
       scene.add(group)
       model.root.scale.setScalar(a.hench ? henchmanScale : fighterScale)
       const p = new V(a.x, a.y, a.z)
       return {
         ...model,
+        booster: a.k === 3 ? propulsion(group, model.hand, glow) : null,
         group,
         shadow,
         line,
+        second,
         cast: {},
         pulse,
         p,
@@ -358,6 +316,28 @@ export function view(canvas, overlay) {
     tmp.set(x, y, z).project(camera)
     if (tmp.z > 1 || tmp.z < 0) return null
     return [((tmp.x + 1) * w) / 2, ((1 - tmp.y) * h) / 2]
+  }
+  function anchorMark(point, locked) {
+    if (!point) return
+    const at = project(point.x, point.y, point.z)
+    if (!at) return
+    const [x, y] = at
+    ctx.save()
+    ctx.translate(x, y)
+    ctx.rotate(PI / 4)
+    ctx.fillStyle = '#082139'
+    ctx.fillRect(-3, -3, 6, 6)
+    ctx.fillStyle = locked ? '#7dffea' : '#ebffff'
+    ctx.fillRect(-2, -2, 4, 4)
+    if (locked) {
+      ctx.strokeStyle = '#082139'
+      ctx.lineWidth = 4
+      ctx.strokeRect(-5, -5, 10, 10)
+      ctx.strokeStyle = '#7dffea'
+      ctx.lineWidth = 2
+      ctx.strokeRect(-5, -5, 10, 10)
+    }
+    ctx.restore()
   }
   function game(g, id, yaw, pitch, t, dt, target = null) {
     if (g !== session) init(g, id)
@@ -432,7 +412,18 @@ export function view(canvas, overlay) {
       m.root.rotation.y = m.y
     }
     const p = m0.p
-    const showBody = boom(focus, p, yaw, pitch, dt, reduced.matches, !camReady)
+    const reset = !camReady
+    const showBody = boom(
+      focus,
+      p,
+      yaw,
+      pitch,
+      dt,
+      reduced.matches,
+      reset,
+      effects.lens(dt),
+    )
+    if (!motion || !showBody) streaks.clear()
     camReady = true
     updateFrustum()
 
@@ -443,10 +434,16 @@ export function view(canvas, overlay) {
       fighterBounds.center.y += fighterScale
       m.root.visible =
         m === m0 ? showBody : frustum.intersectsSphere(fighterBounds)
-      m.line.visible = m.pulse.visible = m.shadow.visible = false
+      m.line.visible =
+        m.second.visible =
+        m.pulse.visible =
+        m.shadow.visible =
+          false
       const cast = sampleCast(a, m.cast, t)
-      if (!m.root.visible && !cast.anchor && !(a.action && a.confirmed))
+      if (!m.root.visible && !cast.anchor && !(a.action && a.confirmed)) {
+        m.booster?.hide()
         continue
+      }
       const other = models[a.grip >= 0 ? a.grip : a.focus]
       const endpoint = other?.group.visible ? other.p : null
       const clip = m.pose(a, t, false, endpoint, m.vault, cast)
@@ -455,8 +452,32 @@ export function view(canvas, overlay) {
         m.shadow.position.set(m.p.x, deck ? deck + 0.012 : 0.048, m.p.z)
         m.shadow.visible = m.p.y >= deck - 0.02 && m.p.y - deck < 7
       }
-      drawCable(m.line, m.hand, cast)
+      drawCable(
+        m.line,
+        m.socket(cast.side),
+        cast.anchor,
+        cast,
+        cast.side,
+        camera,
+        h,
+        motion,
+        t,
+      )
+      drawCable(
+        m.second,
+        m.socket(-cast.side),
+        cast.brace,
+        cast,
+        -cast.side,
+        camera,
+        h,
+        motion,
+        t,
+      )
+      m.booster?.draw(a, m.p, t, motion)
       strikeTrace(m, a, clip, endpoint)
+      if (m === m0 && motion && showBody)
+        streaks.sample(m, a, clip, camera, t, f, reset)
     }
     if (
       focus.ground ||
@@ -478,9 +499,7 @@ export function view(canvas, overlay) {
         )
       }
     }
-    ring.visible = g.mode !== 'roam'
-    ring.position.set(g.ring.x, 140, g.ring.z)
-    ring.scale.set(g.ring.r, 1, g.ring.r)
+    const haze = storm.update(g, focus, t, dt, motion, reset)
     const goal = missions.show(g, focus, t, camera)
     sparks.position.copy(camera.position)
     updateCity(t, camera, focus, frustum)
@@ -495,6 +514,7 @@ export function view(canvas, overlay) {
       ctx.fillStyle = haze
       ctx.fillRect(0, 0, w, h)
     }
+    effects.draw(w, h, t, dt, motion, focus, yaw, f, haze, project)
     // Reserve space for the active route, then human players before bots and crew.
     plates.length = 0
     const route = waypoint(ctx, goal, focus, project, yaw, w, h)
@@ -567,35 +587,12 @@ export function view(canvas, overlay) {
       cue = chooseAnchor(focus, yaw, steer, pitch)
       nextCue = t + 1 / 15
     }
-    const anchor = m0.cast.reel ? null : m0.cast.anchor || cue
-    if (anchor) {
-      const [x, y] = project(anchor.x, anchor.y, anchor.z) || []
-      if (x !== undefined) {
-        const locked = focus.rope || focus.zipTicks
-        ctx.strokeStyle = locked ? '#9efffa' : 'rgba(219,255,254,.85)'
-        ctx.lineWidth = 2
-        ctx.beginPath()
-        ctx.arc(x, y, locked ? 7 : 5, 0, PI * 2)
-        ctx.stroke()
-        ctx.fillStyle = '#d5ffff'
-        ctx.fillRect(x - 1, y - 1, 3, 3)
-      }
-    }
-    const { draw, reel } = m0.cast
-    if (draw || reel || focus.miss > 0) {
-      ctx.save()
-      ctx.strokeStyle =
-        focus.miss > 0
-          ? '#ff907e'
-          : reel && !focus.castQueued
-            ? '#ffc777'
-            : '#8affe9'
-      ctx.lineWidth = 3
-      ctx.beginPath()
-      const end = focus.miss > 0 ? 1 : draw || reel
-      ctx.arc(w * 0.5, h * 0.5, 15, -PI * 0.5, (2 * end - 0.5) * PI)
-      ctx.stroke()
-      ctx.restore()
+    // A dot marks a possible surface. Only a tensioned line gets the
+    // outlined diamond, so the two sides of a brake are easy to check.
+    if (!m0.cast.reel && !(focus.k === 1 && m0.cast.anchor)) {
+      const locked = !!(focus.rope || focus.zipTicks)
+      anchorMark(m0.cast.anchor || cue, locked)
+      if (focus.braking) anchorMark(m0.cast.brace, locked)
     }
     if (focus.flame) {
       const pt = project(p.x, p.y + fighterScale, p.z)
@@ -609,64 +606,6 @@ export function view(canvas, overlay) {
         }
       ctx.globalAlpha = 1
     }
-    if (motion && f > 0.5)
-      for (let i = 0; i < 42; i++) {
-        const a = i * 2.4,
-          r = 0.33 + ((((i * 0.36 - t * 2) % 1) + 1) % 1) * 0.24
-        ctx.strokeStyle = 'rgba(200,245,255,' + (f - 0.5) * 0.52 + ')'
-        ctx.lineWidth = (i % 3) + 1
-        ctx.beginPath()
-        ctx.moveTo(w * (0.5 + r * sin(a)), h * (0.5 + r * cos(a)))
-        ctx.lineTo(
-          w * (0.5 + (r + 0.12) * sin(a)),
-          h * (0.5 + (r + 0.12) * cos(a)),
-        )
-        ctx.stroke()
-      }
-    for (let i = fx.length - 1; i >= 0; i--) {
-      const e = fx[i]
-      e.age += dt
-      const u = e.age / (e.boom ? 0.58 : 0.31)
-      if (u > 1) {
-        fx.splice(i, 1)
-        continue
-      }
-      const [x, y] = project(e.x, e.y, e.z) || []
-      if (!x) continue
-      ctx.save()
-      ctx.translate(x, y)
-      ctx.globalAlpha = 1 - u
-      ctx.strokeStyle = e.col
-      ctx.shadowColor = e.col
-      ctx.shadowBlur = 12
-      ctx.lineWidth = 4
-      ctx.beginPath()
-      if (e.shield) {
-        const size = 26 + u * 18
-        for (let i = 0; i < 6; i++) {
-          const angle = (PI * i) / 3 - PI / 2
-          ctx.lineTo(size * cos(angle), size * sin(angle))
-        }
-        ctx.closePath()
-        ctx.fillStyle = 'rgba(70,179,255,.2)'
-        ctx.fill()
-        ctx.stroke()
-        ctx.restore()
-        continue
-      }
-      ctx.ellipse(0, 0, (e.boom ? 185 : 75) * u, 55 * u, -0.23, 0, 2 * PI)
-      ctx.stroke()
-      for (let j = 0; j < 13; j++) {
-        ctx.rotate(2.4)
-        ctx.fillStyle = j % 2 ? e.col : '#fff'
-        ctx.beginPath()
-        ctx.moveTo(21 * u, 3)
-        ctx.lineTo((50 + (j % 5) * 20) * u, 0)
-        ctx.lineTo(20 * u, -4)
-        ctx.fill()
-      }
-      ctx.restore()
-    }
   }
-  return { menu, game, burst, shield }
+  return { menu, game, burst: effects.burst, shield: effects.shield }
 }

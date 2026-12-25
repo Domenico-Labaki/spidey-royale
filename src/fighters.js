@@ -10,11 +10,13 @@ export const buttons = Object.freeze({
   N: 128,
   B: 256,
   Sprint: 512,
+  Brake: 2048, // double tap intent, never held
   Ctrl: 4096,
   R: 8192,
   Climb: 16384,
   Use: 32768,
 })
+export const banditHealth = 52
 export const heroes = [
   {
     name: 'Spider-Man',

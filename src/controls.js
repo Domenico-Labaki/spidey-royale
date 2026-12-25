@@ -118,13 +118,40 @@ export function keyboard(layout = mnb) {
 export function commandStream() {
   const queue = []
   let cancel = false
+  let firstSpace = -Infinity,
+    firstShift = -Infinity
+  const resetChords = () => {
+    firstSpace = firstShift = -Infinity
+  }
   return {
     reset() {
+      resetChords()
       queue.length = 0
       cancel = true
     },
-    change(tap, release, mask, yaw, pitch) {
+    change(tap, release, mask, yaw, pitch, time = performance.now()) {
       if (!((tap | release) & ~15)) return
+      // Measure real presses before the 30 Hz queue. A long swing followed
+      // by a quick release/recast stays a normal transfer. A pair of short
+      // presses asks for the brake, even within one display frame.
+      const chord = K.Space | K.Shift
+      if (tap & chord) {
+        const span = tap & K.Space ? time - firstShift : time - firstSpace
+        if (((mask | tap) & chord) === chord || (span >= 0 && span <= 105)) {
+          // Allow two quick, slightly staggered taps in either order.
+          // Supply a complete edge only for a partner already released.
+          const partner = chord & ~(mask | tap)
+          tap |= partner
+          release |= partner
+          resetChords()
+        } else if (tap & K.Space) {
+          if (time - firstSpace <= 285) {
+            tap |= K.Brake
+            resetChords()
+          } else firstSpace = time
+        } else firstShift = time
+      }
+      if (tap & (K.M | K.N | K.B)) resetChords()
       const previous = queue.at(-1)
       if (
         !tap &&

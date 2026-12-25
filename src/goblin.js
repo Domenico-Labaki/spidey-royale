@@ -1043,13 +1043,15 @@ export function equipGoblin(bones, root, detail) {
   equipArmor(bones, detail)
   const [mask, pumpkin, deck, exhaust] = assets(detail)
   bones.head.add(mask)
+  pumpkin.name = 'BoostCanister'
   pumpkin.position.set(0.003, -0.131, 0.118)
   bones.hand_l.add(pumpkin)
   const mount = new T.Group()
   mount.add(deck, exhaust)
   root.add(mount)
   return (p, t, menu, cast) => {
-    pumpkin.visible = menu || (!!p.gliding && !p.action) || p.action === 6
+    pumpkin.visible =
+      menu || (!p.bombTicks && ((!!p.gliding && !p.action) || p.action === 6))
     const open = menu || p.gliding || cast?.zip ? 1 : cast?.fraction || 0
     mount.visible =
       open > 0 && !p.swimming && !p.climbing && !p.ledge && !p.stun
@@ -1074,7 +1076,13 @@ export function equipGoblin(bones, root, detail) {
         (0.85 +
           0.17 * sin(41 * t) +
           0.08 * sin(83 * t) +
-          (p.gliding ? 0.86 : 1.35 * (cast?.zip || 0)))
+          (p.bombTicks
+            ? 2.25
+            : p.braking
+              ? -0.31
+              : p.gliding
+                ? 0.86
+                : 2.8 * (cast?.zip || 0)))
     }
     pumpkin.rotation.set(0.55, t * 1.1, -0.27)
   }

@@ -5,6 +5,8 @@ import { sampleAttack } from '../src/choreography.js'
 import { actionDuration, contactTime, heroes, routes } from '../src/fighters.js'
 import { skeletonFor, limbPairs } from '../src/anatomy.js'
 import { sampleCast, traversal } from '../src/traversal.js'
+import { drawCable, strand } from '../src/tethers.js'
+import { bombDuration, zipDuration } from '../src/motion.js'
 import { followCamera } from '../src/follow-camera.js'
 
 const point = (b) => b.getWorldPosition(new Vector3())
@@ -181,6 +183,147 @@ test('wind-up points to the frozen anchor and a directional zip flies low', () =
     assert.equal(sampleCast({ ...p, zipTicks: 8 }).anchor, p.pending)
     assert.equal(sampleCast({ ...p, pending: null, zipTicks: 8 }).anchor, null)
   }
+})
+
+test('a zip plants both feet, extends the firing hand, reels in and opens into flight', () => {
+  for (const k of heroes.keys()) {
+    const { animate, bones } = harness(k)
+    const p = {
+      ...ready,
+      k,
+      vz: 6,
+      pending: k === 3 ? null : { x: 0, y: 7, z: 26 },
+    }
+    animate(p, 0)
+    const height = point(bones.pelvis).y
+    animate({ ...p, travelTicks: 4, zipPending: true }, 0.1)
+    const loaded = point(bones.pelvis).y
+    assert.ok(loaded < height - 0.1)
+    for (const foot of [bones.foot_l, bones.foot_r])
+      assert.ok(point(foot).y < 0.078)
+    const frame = {}
+    let reached = 0
+    for (let i = 0; i < zipDuration; i++) {
+      const time = (4 + i) / 30
+      const actor = { ...p, ground: false, zipTicks: zipDuration - i }
+      sampleCast(actor, frame, time)
+      animate(actor, time, null, null, frame)
+      assert.equal(frame.zip, (zipDuration - i) / zipDuration)
+      if (k === 3) continue
+      const reach = point(bones.hand_r).distanceTo(point(bones.upperarm_r))
+      if (i === 0) reached = reach
+      if (i === 3) assert.ok(reach < reached - 0.035)
+      if (i === 7) {
+        assert.ok(reach > reached - 0.035)
+        assert.ok(point(bones.pelvis).y > loaded + 0.11)
+        assert.ok(point(bones.hand_r).z > point(bones.head).z)
+      }
+    }
+    sampleCast({ ...p, retractTicks: 3, retract: p.pending }, frame, 0.6)
+    assert.ok(frame.zipReturn)
+    assert.equal(frame.side, -1)
+  }
+})
+
+test('both brake strands cast and reel together with each hand pointing at its own hook', () => {
+  const right = { x: -18, y: 11, z: 2 },
+    left = { x: 21, y: 9, z: 4 }
+  for (const k of [0, 1, 2]) {
+    const { animate, bones } = harness(k)
+    const p = { ...ready, k, ground: false, braking: true, brace: left }
+    const frame = sampleCast({ ...p, pending: right, travelTicks: 2 })
+    assert.equal(frame.fraction, 0.4)
+    assert.equal(frame.brace, left)
+    const actor = { ...p, rope: right }
+    sampleCast(actor, frame, 0.1)
+    animate(actor, 0.1, null, null, frame)
+    for (const [side, end] of [
+      ['r', right],
+      ['l', left],
+    ]) {
+      const wrist = point(bones['hand_' + side]),
+        arm = point(bones['upperarm_' + side])
+      assert.ok(
+        wrist
+          .sub(arm)
+          .normalize()
+          .dot(new Vector3().copy(end).sub(arm).normalize()) > 0.998,
+      )
+    }
+    sampleCast(
+      {
+        ...ready,
+        k,
+        retractTicks: 2,
+        retract: { ...right, fraction: 1 },
+        retractBrace: left,
+      },
+      frame,
+      0.13,
+    )
+    assert.equal(frame.fraction, 2 / 3)
+    assert.equal(frame.brace, left)
+    assert.equal(frame.side, -1)
+    sampleCast(ready, frame, 0.26)
+    assert.ok(!frame.brace && !frame.anchor)
+  }
+})
+
+test('webbing, grapnel and tendril reach the captured point without leaving their sockets', () => {
+  const camera = new PerspectiveCamera(60, 1.5)
+  camera.position.set(0, 1, 4)
+  camera.updateMatrixWorld()
+  const socket = new Group()
+  socket.position.set(0.2, 0.6, 0.5)
+  const end = new Vector3(12, 18, -14)
+  for (const k of [0, 1, 2]) {
+    const line = strand(k)
+    const n = [4, 5, 8][k]
+    const positions = line.geometry.attributes.position
+    const center = (i) => {
+      const v = new Vector3()
+      for (let j = 0; j < n; j++)
+        v.add(new Vector3().fromBufferAttribute(positions, i + j))
+      return v.divideScalar(n)
+    }
+    for (const fraction of [0.2, 0.6, 1]) {
+      drawCable(
+        line,
+        socket,
+        end,
+        { fraction, draw: fraction },
+        1,
+        camera,
+        720,
+        true,
+        0.1,
+      )
+      assert.ok(line.visible)
+      const tip = socket.position.clone().lerp(end, fraction)
+      assert.ok(center(0).distanceTo(socket.position) < 0.002)
+      assert.ok(center(positions.count - n).distanceTo(tip) < 0.002)
+      if (k === 1) assert.ok(line.hook.position.distanceTo(tip) < 0.001)
+    }
+    const snapshot = positions.array.slice()
+    drawCable(line, socket, end, { fraction: 1 }, 1, camera, 720, true, 0.34)
+    if (k === 2) assert.notDeepEqual(positions.array, snapshot)
+    else assert.deepEqual(positions.array, snapshot)
+    drawCable(line, socket, null, { fraction: 0 }, 1, camera, 720, true, 0.6)
+    assert.ok(!line.visible)
+    line.geometry.dispose()
+  }
+})
+
+test('the glider rider braces over the deck and drops the canister hand at ignition', () => {
+  const { animate, bones } = harness(3)
+  const p = { ...ready, k: 3, gliding: true, ground: false }
+  animate(p, 0)
+  const before = point(bones.pelvis).y
+  const boot = point(bones.foot_l)
+  animate({ ...p, bombTicks: bombDuration }, 0.05)
+  assert.ok(point(bones.pelvis).y < before - 0.05)
+  assert.ok(point(bones.hand_l).y < point(bones.hand_r).y - 0.24)
+  assert.ok(point(bones.foot_l).distanceTo(boot) < 0.015)
 })
 
 test('board boots stay in deck space through a bank and a flare', () => {

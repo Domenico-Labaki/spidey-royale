@@ -78,7 +78,14 @@ test('every occupied traversal point pins collision geometry until release, incl
   const marker = { x: 540, y: 25, z: 1205 }
   rooms.set(0, roomWith(p))
   try {
-    for (const key of ['rope', 'retract', 'ledge', 'pending']) {
+    for (const key of [
+      'rope',
+      'retract',
+      'brace',
+      'retractBrace',
+      'ledge',
+      'pending',
+    ]) {
       p[key] = marker
       await refresh()
       assert.equal(floor(marker.x, marker.z), marker.y)

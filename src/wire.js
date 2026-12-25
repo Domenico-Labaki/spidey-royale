@@ -1,10 +1,10 @@
 import { integrate } from './motion.js'
 import { advanceCombat } from './combat.js'
-import { moveByCode, routes } from './fighters.js'
+import { buttons, moveByCode, routes } from './fighters.js'
 
 // Protocol and move catalog change together. Browser and server share these
 // codecs. Inputs are intent only, never a claimed position, hit or damage.
-export const protocol = 6
+export const protocol = 7
 export const inputSize = 18
 export const newer = (a, b) => a !== b && ((a - b) & 65535) < 32768
 const angle = (v) => Math.atan2(Math.sin(v), Math.cos(v))
@@ -59,7 +59,9 @@ export function readControls(buf) {
   const mask = data.getUint16(2, true)
   const tap = data.getUint16(4, true)
   const release = data.getUint16(6, true)
-  if ((tap | mask | release) & 0x0c00) return null // two unassigned bits
+  if ((tap | mask | release) & 1024) return null
+  if ((mask | release) & buttons.Brake) return null
+  if (tap & buttons.Brake && !(tap & buttons.Space)) return null
   return {
     seq: data.getUint16(0, true),
     mask,
@@ -152,7 +154,11 @@ function flagsFor(p) {
     p.castQueued ||
     p.pending ||
     p.retract ||
-    p.zipPending
+    p.zipPending ||
+    p.brace ||
+    p.brakeTicks ||
+    p.retractBrace ||
+    p.bombTicks
       ? gesture
       : 0) |
     (p.ledge ? ledge : 0) |
@@ -177,7 +183,7 @@ export function encode(
   only = null,
   heldTicks = 0,
 ) {
-  const v = new DataView(new ArrayBuffer(128 + 96 * arena.actors.length))
+  const v = new DataView(new ArrayBuffer(128 + 128 * arena.actors.length))
   let n = 0
   const byte = (x) => v.setUint8(n++, x)
   function word(x) {
@@ -316,7 +322,10 @@ export function encode(
           (p.castQueued ? 512 : 0) |
           (p.zipPending ? 1024 : 0) |
           (p.pending ? 2048 : 0) |
-          (p.retract ? 4096 : 0),
+          (p.retract ? 4096 : 0) |
+          (p.brace ? 8192 : 0) |
+          (p.retractBrace ? 16384 : 0) |
+          (p.brakeTicks ? 32768 : 0),
       )
       word(scaled(angle(p.travelYaw), 10000))
       if (p.pending) point(p.pending, exact)
@@ -324,6 +333,10 @@ export function encode(
         point(p.retract, exact)
         byte(scaled(p.retract.fraction, 100))
       }
+      if (p.brace) point(p.brace, exact)
+      if (p.retractBrace) point(p.retractBrace, exact)
+      if (p.brakeTicks) byte(p.brakeTicks)
+      if (p.k === 3) byte(p.bombTicks || 0)
     }
     if (flags & ledge) point(p.ledge, exact)
     if (flags & bank) byte(scaled(p.bank, 127))
@@ -450,6 +463,10 @@ export function decode(buf, arena, id) {
     p.pending = phase & 2048 ? point(exact) : null
     p.retract =
       phase & 4096 ? { ...point(exact), fraction: byte() / 100 } : null
+    p.brace = phase & 8192 ? point(exact) : null
+    p.retractBrace = phase & 16384 ? point(exact) : null
+    p.brakeTicks = phase & 32768 ? byte() : 0
+    p.bombTicks = p.k === 3 && flags & gesture ? byte() : 0
     p.ledge = flags & ledge ? point(exact) : null
     p.bank = flags & bank ? signed() / 127 : 0
     p.grip = flags & pair ? byte() - 1 : -1

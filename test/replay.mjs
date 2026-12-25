@@ -1,6 +1,7 @@
 // Render deterministic gameplay in a private Vite build. The control surface
 // below only exists in that temporary build, never in the published bundle.
 import { build, preview } from 'vite'
+import { buttons } from '../src/fighters.js'
 import { chromium } from 'playwright'
 import { mkdtemp, mkdir, writeFile } from 'node:fs/promises'
 import { resolve, join } from 'node:path'
@@ -28,6 +29,12 @@ const inject = {
     }
     play(g)
    },
+   storm(){
+    const g=game
+    g.tick=30*238
+    g.t=g.tick/30
+    g.finish={x:76,z:76}
+   },
    frame({mask=0,tap=0,release=0,angle=0,tilt=.12,view=angle}){
     const g=game, p=game.actors[0]
     g.step([{mask,tap,release,yaw:angle}])
@@ -35,7 +42,7 @@ const inject = {
     yaw=view;pitch=tilt
     for(let f=0;f<2;f++)draw.game(g,0,yaw,pitch,g.t+f/60,1/60,g.actors[p.focus])
     hud(performance.now())
-    return {tick:g.tick,x:p.x,y:p.y,z:p.z,ground:p.ground,rope:!!p.rope,ledge:!!p.ledge,
+    return {tick:g.tick,x:p.x,y:p.y,z:p.z,ground:p.ground,bomb:p.bombTicks,brake:p.braking,brace:p.brace,wall:p.wall,rope:!!p.rope,ledge:!!p.ledge,
      windup:p.travelTicks, reel:p.retractTicks, queued:p.castQueued, zip:p.zipTicks, yaw:p.yaw, anchor:p.rope?.x, rise:p.vy, ride:p.gliding,combo:p.combo,contact:p.confirmed,action:p.action,lock:p.lock,targetHP:g.actors[1]?.hp}
    }
   }`
@@ -78,8 +85,8 @@ try {
   for (const [k, release, angle, name] of [
     [0, 37, -0.31, 'Near'],
     [0, 46, 0.1, 'Far'],
-    [1, 40, 0.1, 'Cat'],
-    [2, 42, 0.1, 'Venom'],
+    [1, 40, -0.64, 'Cat'],
+    [2, 42, -0.78, 'Venom'],
     [3, 45, 0.3, 'Glider'],
   ]) {
     await start(k)
@@ -90,7 +97,7 @@ try {
         tap: tick === 0 ? 16 : 0,
         release: 0,
         view: angle,
-        tilt: 0.15,
+        tilt: k === 1 || k === 2 ? 0.035 : 0.15,
       })
       if (k === 0 && name === 'Near' && tick === 1) {
         assert.equal(t.rope, false)
@@ -139,7 +146,7 @@ try {
       for (let i = 0; i < 6; i++) await step({ mask: 32 })
     }
     const f = { view: -1.14, tilt: 0 }
-    for (let i = 0; i < 8; i++)
+    for (let i = 0; i < 11; i++)
       phase = await step({
         ...f,
         mask: 1,
@@ -149,6 +156,37 @@ try {
     assert.ok(phase.zip > 0 && !phase.ground)
     await snap(air ? 'Air-Zip' : 'Ground-Zip')
   }
+  await start(0)
+  for (let i = 0; i < 16; i++) await step({ mask: 17, tap: i === 0 ? 16 : 0 })
+  await step({ mask: 1, release: 16 })
+  await step({ mask: 1, tap: 16, release: 16 })
+  for (let i = 0; i < 13; i++)
+    phase = await step({
+      view: -0.18,
+      tilt: -0.12,
+      mask: 16,
+      tap: i === 0 ? buttons.Space | buttons.Brake : 0,
+    })
+  assert.ok(phase.brace && phase.rope && phase.brake)
+  await snap('Brake')
+  await step({ release: 16 })
+  await start(3)
+  const flight = { view: -0.64, tilt: 0.17 }
+  phase = await step({ ...flight, tap: 32, release: 32 })
+  for (let i = 0; i < 24 && phase.rise >= 0; i++) phase = await step(flight)
+  assert.ok(phase.rise < 0)
+  const altitude = phase.y
+  for (let i = 0; i < 6; i++)
+    phase = await step({ ...flight, mask: 16, tap: i === 0 ? 16 : 0 })
+  assert.ok(phase.bomb && phase.ride && phase.rise > 10)
+  await snap('Bomb-Lift')
+  for (let i = 0; i < 15; i++) phase = await step({ ...flight, mask: 16 })
+  assert.ok(phase.y > altitude + 6 && !phase.bomb)
+  await start(0, 2)
+  await page.evaluate(() => window.trial.storm())
+  for (let i = 0; i < 28; i++) await step({ tilt: 0.1, view: 0.7 })
+  assert.match(await page.innerText('#danger'), /storm/i)
+  await snap('Storm')
   for (let k = 0; k < 4; k++) {
     await start(k, (k + 2) % 4)
     const frame = { view: -1.1, tilt: 0.04 }

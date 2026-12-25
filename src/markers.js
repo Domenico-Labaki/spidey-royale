@@ -1,5 +1,5 @@
 import { canRecruit, dist, friendly } from './sim.js'
-import { heroes } from './fighters.js'
+import { banditHealth, heroes } from './fighters.js'
 
 const player = { color: '#ff3552', tag: 'PLAYER' }
 const bot = { color: '#ff827d', tag: 'BOT' }
@@ -107,7 +107,7 @@ export function nameplate(ctx, project, a, me, m, targeted, w, h, plates) {
     ctx.fillRect(
       left,
       top + height + 1,
-      width * (a.hp / (a.hench ? 42 : heroes[a.k].hp)),
+      width * (a.hp / (a.hench ? banditHealth : heroes[a.k].hp)),
       3,
     )
     if (targeted && a.hp) {

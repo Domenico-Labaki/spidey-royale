@@ -2,12 +2,14 @@ import { test } from 'node:test'
 import assert from 'node:assert/strict'
 import {
   chooseAnchor,
+  brakeAnchors,
+  zipAnchor,
   clear,
   floor,
   mountRegion,
   start,
 } from '../src/island.js'
-import { initialMotion, integrate } from '../src/motion.js'
+import { initialMotion, integrate, lineGuide } from '../src/motion.js'
 import { buttons as key } from '../src/fighters.js'
 
 const point = ({ x, y, z }) => ({ x, y, z })
@@ -136,6 +138,52 @@ test('a delayed dive recatch survives a touchdown at the foot of a tower', () =>
       for (let t = 0; t < 5; t++) integrate(p, cast)
       assert.ok(p.rope || p.gliding)
       assert.ok(!p.diving && p.y > 8)
+    }
+  } finally {
+    remove()
+  }
+})
+
+test('the zip aims at the first visible façade and the original hook returns when an obstruction clears', () => {
+  const p = diver(0, 4600, 50, 4200)
+  const target = { x: p.x, y: 80, z: p.z - 50 }
+  const near = tower(4600, 4184, 64, 5, 0.015)
+  const far = tower(4600, 4175, 71)
+  for (const buildings of [
+    [far, near],
+    [near, far],
+  ]) {
+    const remove = mountRegion({ buildings })
+    try {
+      const face = zipAnchor(p, 0)
+      assert.ok(face && Math.abs(face.z - near.b) < 1e-5)
+      assert.ok(clear(p, face) && !clear(p, target))
+      const guide = lineGuide(p, target)
+      assert.ok(Math.abs(guide.z - near.b) < 1e-5 && clear(p, guide))
+      assert.equal(guide.y, near.h)
+    } finally {
+      remove()
+    }
+    assert.equal(lineGuide(p, target), target)
+    assert.equal(zipAnchor(p, 0), null)
+  }
+})
+test('two exposed supports span opposite sides and a lone tower cannot create a second brake strand', () => {
+  const p = diver(0, 4600, 50, 4200)
+  const left = tower(4580, 4200, 80),
+    right = tower(4620, 4200, 80)
+  const remove = mountRegion({ buildings: [left] })
+  try {
+    assert.equal(brakeAnchors(p, 0), null)
+    integrate(p, { mask: key.Space, tap: key.Space | key.Brake, yaw: 0 })
+    assert.ok(!p.brace && !p.rope && p.miss)
+    const drop = mountRegion({ buildings: [right] })
+    try {
+      const [a, b] = brakeAnchors(p, 0)
+      assert.ok(a.x > p.x && b.x < p.x && clear(p, a) && clear(p, b))
+      assert.ok(floor(a.x, a.z, 0.1) >= a.y && floor(b.x, b.z, 0.1) >= b.y)
+    } finally {
+      drop()
     }
   } finally {
     remove()

@@ -87,14 +87,14 @@ export function atmosphere(scene) {
   const sky = new T.Mesh(
     new T.SphereGeometry(2900, 36, 22),
     new T.ShaderMaterial({
-      uniforms: { time: { value: 0 } },
+      uniforms: { time: { value: 0 }, storm: { value: 0 } },
       side: T.BackSide,
       depthWrite: false,
       vertexShader:
         'varying vec3 ray;void main(){ray=position;gl_Position=projectionMatrix*modelViewMatrix*vec4(position,1.);}',
       fragmentShader: `
    varying vec3 ray;
-   uniform float time;
+   uniform float time, storm;
    float hash(vec2 p){
     vec3 q=fract(p.xyx*.1031);
     q+=dot(q,q.yzx+33.33);
@@ -118,6 +118,12 @@ export function atmosphere(scene) {
     vec3 clouds=mix(vec3(.98,.994,1),vec3(.676,.769,.848),smoothstep(.5,.89,n)*.83);
     col=mix(col,clouds,smoothstep(.46,.67,n)*smoothstep(.015,.23,h));
     col=mix(col,vec3(1.,1.,.99),1.-smoothstep(.025,.032,dist));
+    if(storm>0.){
+      float bank=smoothstep(.29,.72,n);
+      vec3 cloud=mix(vec3(.09,.045,.17),vec3(.64,.23,.47),bank);
+      vec3 front=mix(vec3(.70,.286,.52),cloud,smoothstep(.0,.31,h));
+      col=mix(col,front,storm);
+    }
     gl_FragColor=vec4(col,1.);
    }`,
     }),
@@ -128,5 +134,6 @@ export function atmosphere(scene) {
   return (t, cam) => {
     sky.position.copy(cam.position)
     sky.material.uniforms.time.value = t
+    sky.material.uniforms.storm.value = scene.userData.storm || 0
   }
 }

@@ -64,6 +64,21 @@ function tone(hz, to, length, volume, type = 'sine', delay = 0) {
 }
 export function sound(kind) {
   switch (kind) {
+    case 'lift':
+      tone(1800, 290, 0.1, 0.24, 'noise')
+      tone(195, 33, 0.42, 0.71, 'triangle', 0.09)
+      tone(3800, 90, 0.48, 0.8, 'noise', 0.09)
+      break
+    case 'zip':
+      tone(4100, 560, 0.13, 0.58, 'noise')
+      tone(980, 90, 0.34, 0.52, 'noise', 0.04)
+      tone(125, 42, 0.26, 0.35, 'triangle', 0.065)
+      break
+    case 'brake':
+      tone(2500, 450, 0.16, 0.43, 'noise')
+      tone(3100, 620, 0.15, 0.43, 'noise', 0.04)
+      tone(220, 83, 0.32, 0.26, 'triangle', 0.09)
+      break
     case 'swing':
       tone(2300, 610, 0.22, 0.61, 'noise')
       tone(990, 225, 0.09, 0.15)

@@ -94,6 +94,35 @@ try {
   await page.waitForFunction(() =>
     document.getElementById('ability').textContent.includes('Zip'),
   )
+  // Start from a clear rooftop for two rapid taps with no held mask.
+  await press('Escape')
+  await page.click('#quit')
+  await roam()
+  await press('Space')
+  await press('Space')
+  await page.waitForFunction(() =>
+    document.getElementById('ability').textContent.includes('Twin brake'),
+  )
+  await page.waitForFunction(
+    () =>
+      !document.getElementById('ability').textContent.includes('Twin brake'),
+  )
+  await press('Escape')
+  await page.click('#quit')
+  await page.click('#prev')
+  await roam()
+  await press('Shift')
+  await page.waitForFunction(() =>
+    document.getElementById('hint').textContent.includes('bomb lift'),
+  )
+  await page.keyboard.down('Space')
+  await page.waitForFunction(() =>
+    document.getElementById('ability').textContent.includes('Bomb lift'),
+  )
+  await page.waitForFunction(() =>
+    document.getElementById('ability').textContent.includes('Lift'),
+  )
+  await page.keyboard.up('Space')
   await travel()
   await context.setOffline(true)
   await open()
@@ -101,7 +130,7 @@ try {
   await travel()
   assert.deepEqual(errors, [])
   console.log(
-    'Passed keyboard layout, move list, cached reload and offline borough travel',
+    'Passed keyboard, zip, double-tap brake, bomb lift, moves, cached reload and offline borough travel',
   )
 } finally {
   await browser?.close()

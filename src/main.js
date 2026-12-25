@@ -3,6 +3,7 @@ import '@fontsource/barlow-condensed/latin-800.css'
 import '@fontsource/anton/latin-400.css'
 import './style.css'
 import { view } from './view.js'
+import { frameLimiter } from './frame-rate.js'
 import {
   heroes,
   routes,
@@ -14,7 +15,7 @@ import {
 import { Arena, interaction, integrate, dist } from './sim.js'
 import { actions, presets, savedLayout, rebind, shortcuts } from './layout.js'
 import { advanceCombat, combatState, focusedOpponent } from './combat.js'
-import { initialMotion, liftTicks } from './motion.js'
+import { initialMotion, liftTicks, zipCooldown } from './motion.js'
 import {
   commandStream,
   keyboard,
@@ -329,14 +330,15 @@ function help() {
   )
   const { strike: j, launch: k, mobility, utility } = layout
   const items = [
-    [
-      'WASD',
-      'Move independently of the camera. Press S to brake on a line or board.',
-    ],
+    ['WASD', 'Move independently of the camera. S steers backward.'],
     ['Arrow keys', 'Turn and tilt the camera. You can also drag the view.'],
     [
       'Hold Space',
-      'Aim, then hold to swing or glide. Release to let go. Press again to fire a new line after the old one reels in.',
+      'Aim, then hold to swing or glide. Release to let go. A dot marks the target and a diamond confirms attachment. The ring on a roof predicts landing.',
+    ],
+    [
+      'Space × 2',
+      'Double-tap to brake between two anchors. Hold the second press to stay balanced. On the glider, double-tap for air brakes. While falling, tap Space once for a bomb lift.',
     ],
     [
       'Shift',
@@ -344,7 +346,7 @@ function help() {
     ],
     [
       'Shift + Space',
-      'Zip forward with a small lift. Add any WASD direction to aim, even in midair.',
+      'Launch low and fast. Aim with WASD on foot or in the air. Tap both keys together, or press Shift while swinging.',
     ],
     [
       mobility,
@@ -414,7 +416,7 @@ function help() {
             's</span></div>',
         )
         .join('') +
-      '<h3>Touch</h3><p>Move with the stick and drag the view to look. Hold Swing or Glide, then lift your finger to release. Press Jump with it to zip. Tap the power slot to activate a pickup.</p><h3>Controller</h3><p>Move and look with the sticks. Hold RT to swing or ride. Release RT to coast. Pull back to brake. LB jumps, LB + RT zips, A climbs, LT dives and clicking the left stick boosts. X strikes, Y uses Technique and B dodges. RB interacts. D-pad down activates your power, left opens moves and right changes objectives. View opens the map and Menu pauses. In the lobby, use the bumpers to select a fighter, D-pad left or right to change modes, Y to toggle bots or free roam and A to start.</p>',
+      '<h3>Touch</h3><p>Move with the stick and drag the view to look. Hold Swing or Glide, then lift your finger to release. Double-tap Swing or Glide to brake. Press Jump with it to zip. Tap the power slot to activate a pickup.</p><h3>Controller</h3><p>Move and look with the sticks. Hold RT to swing or ride. Release RT to coast. Double-tap RT to brake. LB jumps, LB + RT zips, A climbs, LT dives and clicking the left stick boosts. X strikes, Y uses Technique and B dodges. RB interacts. D-pad down activates your power, left opens moves and right changes objectives. View opens the map and Menu pauses. In the lobby, use the bumpers to select a fighter, D-pad left or right to change modes, Y to toggle bots or free roam and A to start.</p>',
     true,
   )
   for (const button of content.querySelectorAll('[data-preset]'))
@@ -995,7 +997,7 @@ function events(list) {
       b = game.actors[e.b]
     if (!a || !b) continue
     if (e.type === 'hit' && (e.a === id || e.b === id)) {
-      draw.burst(b, a.k)
+      draw.burst(b, a.k, false, a)
       sound('hit')
     }
     if (e.type === 'block') {
@@ -1339,6 +1341,38 @@ function comboHud(a) {
     : 'Finisher'
   panel.style.setProperty('--time', Math.min(1, a.window / comboWindow))
 }
+const lockNames = ['Swing', 'Grapple', 'Tendril']
+function flightHud(a, watching) {
+  const label = $('ability'),
+    meter = $('charge')
+  let progress
+  if (watching) label.textContent = 'Watching ' + a.name
+  else if (a.bombTicks) label.textContent = 'Bomb lift'
+  else if (a.braking) label.textContent = a.k === 3 ? 'Air brake' : 'Twin brake'
+  else if (a.zipPending) label.textContent = 'Zip  ·  Aiming'
+  else if (a.zipTicks) label.textContent = 'Zip  ·  Launch'
+  else if (a.miss > 0) label.textContent = 'No anchor'
+  else if (a.castQueued) label.textContent = 'Recasting'
+  else if (a.retractTicks)
+    label.textContent = a.k === 3 ? 'Dismount' : 'Reeling in'
+  else if (a.travelTicks)
+    label.textContent = a.k === 3 ? 'Deploying' : 'Casting'
+  else if (a.cd > 0) {
+    label.textContent = 'Dodge recovery'
+    progress = 1 - a.cd / 0.7
+  } else if (a.gliding) {
+    label.textContent = 'Lift  ·  ' + (a.lift / 30).toFixed(1) + ' s'
+    progress = a.lift / liftTicks
+  } else if (a.zipCooldown) {
+    label.textContent = 'Zip ready in ' + (a.zipCooldown / 30).toFixed(1) + ' s'
+    progress = 1 - a.zipCooldown / zipCooldown
+  } else if (a.rope) label.textContent = lockNames[a.k] + '  ·  Locked'
+  else label.textContent = a.ledge ? 'Hanging' : ''
+  meter.parentElement.hidden = progress === undefined
+  if (progress !== undefined)
+    meter.style.width = clamp(progress * 100, 0, 100) + '%'
+}
+
 function hud(now) {
   const a = watched(),
     h = heroes[a.k],
@@ -1364,30 +1398,9 @@ function hud(now) {
       (a.uses ? '   ×' + a.uses : '')
   }
   const watching = watch >= 0
-  const zipReady = 1 - (a.zipCooldown || 0) / 22
-  $('charge').parentElement.hidden =
-    watching || !(a.cd > 0 || a.gliding || a.zipCooldown)
   $('hp').textContent = a.hp + ' / ' + h.hp
   $('life').style.width = (a.hp / h.hp) * 100 + '%'
-  const meter =
-    a.cd > 0 ? 1 - a.cd / 0.7 : a.gliding ? a.lift / liftTicks : zipReady
-  $('charge').style.width = clamp(meter * 100, 0, 100) + '%'
-  $('ability').textContent = watching
-    ? 'Watching ' + a.name
-    : a.cd > 0
-      ? 'Dodge recovery'
-      : a.gliding
-        ? (a.braking ? 'Brake' : 'Lift') +
-          '  ·  ' +
-          (a.lift / 30).toFixed(1) +
-          ' s'
-        : a.zipCooldown
-          ? 'Zip  ·  ' + (a.zipCooldown / 30).toFixed(1) + ' s'
-          : a.braking
-            ? 'Braking'
-            : a.ledge
-              ? 'Hanging'
-              : ''
+  flightHud(a, watching)
   const crew = game.actors.filter((b) => b.owner === a.id && b.hp).length
   $('alive').textContent = roaming
     ? 'Free roam'
@@ -1406,12 +1419,19 @@ function hud(now) {
     : game.t < 30
       ? 'Ring closes in ' + Math.ceil(30 - game.t) + 's'
       : 'Ring  ' + Math.round(r.r) + ' m'
-  $('danger').textContent =
-    !roaming && !r.r
-      ? 'Ring closed'
-      : !roaming && Math.hypot(a.x - r.x, a.z - r.z) > r.r
-        ? 'Outside the ring   •   Return now'
-        : ''
+  const outside = Math.hypot(a.x - r.x, a.z - r.z) - r.r
+  const danger = $('danger')
+  const storm = !roaming && (!r.r || outside > 0)
+  $('zone').hidden = storm
+  danger.hidden = !storm
+  if (storm) {
+    const bearing = Math.atan2(r.x - a.x, a.z - r.z) - yaw
+    $('escapeDir').hidden = !r.r
+    $('escapeDir').style.transform = 'rotate(' + bearing + 'rad)'
+    $('escapeText').textContent = !r.r
+      ? 'Storm  ·  Ring closed'
+      : 'Storm  ·  Safety ' + Math.ceil(outside) + ' m'
+  }
   $('damage').style.opacity = a.hit > 0 ? 0.85 : 0
   $('district').textContent =
     district(a.x, a.z) +
@@ -1466,6 +1486,11 @@ function hud(now) {
       ' to kick off   •   Release ' +
       promptFor(touch ? 'Climb' : layout.mobility, 'A') +
       ' to drop'
+  else if (a.braking)
+    hint.textContent =
+      a.held & buttons.Space
+        ? 'Release ' + fly + ' to drop   •   ' + jump + ' to zip'
+        : 'Tap ' + jump + ' + ' + fly + ' to zip'
   else if (a.wall && !a.rope && !a.gliding)
     hint.textContent =
       'Hold ' +
@@ -1480,12 +1505,26 @@ function hud(now) {
   else if (a.miss > 0)
     hint.textContent =
       'No clear anchor   •   Aim toward a building and hold ' + fly
+  else if (
+    a.k === 3 &&
+    a.vy < 0 &&
+    !a.ground &&
+    !a.zipTicks &&
+    !a.bombTicks &&
+    !a.stun &&
+    !a.braking
+  )
+    hint.textContent =
+      (a.gliding ? 'Release and tap ' : 'Tap ') +
+      fly +
+      ' for bomb lift   •   Double-tap to brake'
   else if ((a.rope || a.gliding) && game.t < 25)
     hint.textContent =
       'Release ' +
       fly +
       ' to coast   •   ' +
-      promptFor(touch ? 'Pull back' : 'S', 'Pull back') +
+      'Double-tap ' +
+      fly +
       ' to brake   •   ' +
       jump +
       ' to zip'
@@ -1537,7 +1576,10 @@ let last = 0,
   accum = 0,
   lastInput = 0,
   radarAt = 0
+const renderDue = frameLimiter()
 function loop(now) {
+  requestAnimationFrame(loop)
+  if (!renderDue(now)) return
   const dt = clamp((now - last) / 1000, 0, 0.12)
   last = now
   readPad(dt)
@@ -1564,7 +1606,10 @@ function loop(now) {
     while (accum >= 1 / 30) {
       accum -= 1 / 30
       const controlsNow = commands.sample(mask, yaw, pitch)
-      const prev = !!a.rope
+      const prev = !!a.rope,
+        zip = a.zipTicks,
+        brake = a.braking,
+        lift = a.bombTicks
       if (net) {
         // Predict every simulation step. A changed button goes out on this
         // very tick, including release + re-press between rendered frames.
@@ -1593,7 +1638,10 @@ function loop(now) {
         if (game.done) endAt = now + 850
       }
 
-      if (a.rope && !prev) sound('swing')
+      if (a.bombTicks && !lift) sound('lift')
+      else if (a.zipTicks && !zip) sound('zip')
+      else if (a.braking && !brake) sound('brake')
+      else if (a.rope && !prev) sound('swing')
     }
     const target = focusedOpponent(game, watched())
     draw.game(game, watch >= 0 ? watch : id, yaw, pitch, now / 1000, dt, target)
@@ -1603,7 +1651,6 @@ function loop(now) {
     }
     if (endAt && now > endAt) finish(game.winner)
   }
-  requestAnimationFrame(loop)
 }
 requestAnimationFrame(loop)
 

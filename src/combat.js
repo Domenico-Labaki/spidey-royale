@@ -16,7 +16,7 @@ export const friendly = (a, b) =>
   a.owner === b.id ||
   b.owner === a.id ||
   (a.owner >= 0 && a.owner === b.owner)
-const travel = key.Space | key.Shift
+const travel = key.Space | key.Shift | key.Brake
 const attacks = key.M | key.N | key.B
 const tick = 1 / 30
 const live = (a, b) => b?.hp > 0 && !b.trip && !friendly(a, b)

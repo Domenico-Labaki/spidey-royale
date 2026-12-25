@@ -19,7 +19,8 @@ export function predictLanding(actor, yaw) {
   )
     return null
   const p = { ...actor }
-  for (const k of ['rope', 'retract', 'pending']) if (p[k]) p[k] = { ...p[k] }
+  for (const k of ['rope', 'retract', 'pending', 'brace', 'retractBrace'])
+    if (p[k]) p[k] = { ...p[k] }
   const mask =
     p.held & (key.W | key.S | key.A | key.D | key.Ctrl | key.Sprint | key.Shift)
   const input = {

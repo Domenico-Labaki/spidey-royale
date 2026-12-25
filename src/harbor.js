@@ -74,7 +74,7 @@ void main(){
  gl_Position=projectionMatrix*viewMatrix*vec4(pos,1.);
 }`
 const surface = `
-uniform float time;
+uniform float time, storm;
 uniform sampler2D wind;
 uniform vec4 swimmer;
 varying vec3 pos;
@@ -125,11 +125,14 @@ void main(){
  col+=vec3(1.,.952,.809)*(pow(glint,65.)*.4+pow(glint,520.)*1.24);
  col=mix(col,vec3(.805,.964,.987),min(.96,foam));
  col*=mix(.76,1.,sunlight(pos+vec3(0.,2.,0.)));
- gl_FragColor=vec4(mix(col,vec3(.753,.847,.898),1.-exp(-.0000041*r*r)),1.);
+ vec3 haze=mix(vec3(.753,.847,.898),vec3(.70,.286,.52),storm);
+ vec3 overcast=col*vec3(.92,.52,.82)+vec3(.08,.018,.082);
+ gl_FragColor=vec4(mix(mix(col,overcast,storm),haze,1.-exp(-.0000041*r*r)),1.);
 }`
 export function harbor(scene, shadow) {
   const uniforms = {
     time: { value: 0 },
+    storm: { value: 0 },
     wind: { value: wind() },
     shadeMap: { value: shadow },
     swimmer: { value: new T.Vector4() },
@@ -193,6 +196,7 @@ export function harbor(scene, shadow) {
   const d = new T.Object3D()
   return (t, focus) => {
     uniforms.time.value = t
+    uniforms.storm.value = scene.userData.storm || 0
     const wet = !!focus?.swimming
     spray.visible = wet
     if (!wet) {

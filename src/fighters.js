@@ -118,7 +118,7 @@ const branches = [
     ],
   ],
   [
-    'Climb or hang',
+    'While climbing',
     [
       ['wM', 11, 9, 'Spring off the wall'],
       ['wN', 6, 8, 'Use a technique from cover'],

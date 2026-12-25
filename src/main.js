@@ -334,16 +334,13 @@ function help() {
     ['Arrow keys', 'Turn and tilt the camera. You can also drag the view.'],
     [
       'Hold Space',
-      'Aim, then hold to swing or glide. Release to let go. A dot marks the target and a diamond confirms attachment. The ring on a roof predicts landing.',
+      'Aim, then hold to swing or glide. Release to let go. A dot marks the target and a diamond confirms attachment. The ring on a roof predicts landing. Steer into the edge to pull up automatically.',
     ],
     [
       'Space × 2',
-      'Double-tap to brake between two anchors. Hold the second press to stay balanced. On the glider, double-tap for air brakes. While falling, tap Space once for a bomb lift.',
+      'Double-tap to slow to a stop between two anchors. Hold the second press to stay balanced. On the glider, double-tap for air brakes. While falling, tap Space once for a bomb lift.',
     ],
-    [
-      'Shift',
-      'Jump, vault a ledge or kick off a wall. Hold for a higher jump.',
-    ],
+    ['Shift', 'Jump or kick off a wall. Hold for a higher jump.'],
     [
       'Shift + Space',
       'Launch low and fast. Aim with WASD on foot or in the air. Tap both keys together, or press Shift while swinging.',
@@ -1367,7 +1364,7 @@ function flightHud(a, watching) {
     label.textContent = 'Zip ready in ' + (a.zipCooldown / 30).toFixed(1) + ' s'
     progress = 1 - a.zipCooldown / zipCooldown
   } else if (a.rope) label.textContent = lockNames[a.k] + '  ·  Locked'
-  else label.textContent = a.ledge ? 'Hanging' : ''
+  else label.textContent = ''
   meter.parentElement.hidden = progress === undefined
   if (progress !== undefined)
     meter.style.width = clamp(progress * 100, 0, 100) + '%'
@@ -1475,8 +1472,7 @@ function hud(now) {
     hint.textContent = act + '   •   Return to the Battery'
   else if (action === 'recruit')
     hint.textContent = act + '   •   Recruit defeated bandit'
-  else if (a.ledge)
-    hint.textContent = jump + ' to vault   •   Move away to drop'
+  else if (a.ledge) hint.textContent = ''
   else if (a.grip >= 0)
     hint.textContent =
       sequence('M')[0] + ' Strike   •   Aim + ' + sequence('N')[0] + ' Throw'
@@ -1609,6 +1605,7 @@ function loop(now) {
       const prev = !!a.rope,
         zip = a.zipTicks,
         brake = a.braking,
+        braced = brake && (prev || a.gliding),
         lift = a.bombTicks
       if (net) {
         // Predict every simulation step. A changed button goes out on this
@@ -1641,6 +1638,7 @@ function loop(now) {
       if (a.bombTicks && !lift) sound('lift')
       else if (a.zipTicks && !zip) sound('zip')
       else if (a.braking && !brake) sound('brake')
+      else if (a.braking && !braced && (a.rope || a.gliding)) sound('tension')
       else if (a.rope && !prev) sound('swing')
     }
     const target = focusedOpponent(game, watched())

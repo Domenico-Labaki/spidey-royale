@@ -21,7 +21,7 @@ A rooftop battle royale set in New York City. Set a callsign and pick a fighter.
 | Look independently | Arrows or drag | Arrows or drag | Right stick |
 | Swing or glide | Hold Space | Hold Space | Hold RT |
 | Twin brake or air brake | Double-tap Space | Double-tap Space | Double-tap RT |
-| Jump or vault | Shift | Shift | LB |
+| Jump or kick off a wall | Shift | Shift | LB |
 | Directional zip | Shift + Space | Shift + Space | LB + RT |
 | Strike, technique, dodge | M, N, B | J, K, L | X, Y, B |
 | Sprint, climb, dive or boost | J | M | Left stick click, A, LT |
@@ -39,8 +39,8 @@ On touchscreens, move with the stick and drag the view to look. Hold Swing or Gl
 ### Pick a roof
 
 1. Start in **Solo** with **Free roam** on. Aim at a visible wall or roof edge and **hold Space**. The line takes about 0.13 seconds to reach its target. Aim is fixed when you press. Releasing before the line attaches cancels the cast.
-2. **Double-tap Space** to brake between two separate anchors. Two quick taps give a brief stop. Hold the second press for a longer brake. The glider uses air brakes. S steers backward. During a swing, brushing a wall keeps the line attached. Release **Space** to let go. The line reels back over 0.10 seconds. Press and hold again during that animation to queue the next shot.
-3. The turquoise marker on a roof predicts touchdown if you release now and maintain your steering. Steer into an edge to catch it, jump to vault or steer away to drop. Press **Shift** on foot to jump immediately. Hold it for a higher jump.
+2. **Double-tap Space** to brake between two separate anchors. Two quick taps bring you to a gradual stop. Hold the second press to stay braced and release to drop. The glider uses air brakes. S steers backward. During a swing, brushing a wall keeps the line attached. Release **Space** to let go. The line reels back over 0.10 seconds. Press and hold again during that animation to queue the next shot.
+3. The turquoise marker on a roof predicts touchdown if you release now and maintain your steering. Steer into a reachable edge or climb to the lip to pull straight onto the roof automatically. Press **Shift** on foot to jump immediately. Hold it for a higher jump.
 4. Press **Shift + Space** together for a low forward launch. During a swing, keep Space down and tap Shift to zip. Add any WASD direction to aim, including diagonals. It works on foot and in the air. If no anchor is in range, you still get a short burst. A brief cooldown prevents repeated upward launches.
 
 The label below health shows casting, attachment, retraction, brake and zip recovery. In the storm, follow the yellow arrow toward the safe ring. The number shows how far you have to travel to cross the boundary.
@@ -51,7 +51,7 @@ Spider-Man favors longer arcs. Black Cat fires a grapple with a quick winch for 
 
 Press once per action. One slightly early follow-up can be buffered. **M → M → M** is a grounded sequence. Try **M → N** to launch a rival. Stay grounded or press **Shift** to follow, then **M → N** to strike and slam. In Classic the full input is **J → K → Shift → J → K**. Either full example deals 25 damage against a rival without powers. An unboosted 200 HP fighter can survive seven clean sequences.
 
-Dodge with **B** just before impact, then press **M** or **N** to counter. Use **S + N** up close to grab, then **M** to strike, aim and press **N** to throw, or use **S + N** again for a downward throw. A damaging impact breaks the victim’s line, glide or ledge hold. A fully absorbed hit preserves movement. Consecutive hits share one stun deadline.
+Dodge with **B** just before impact, then press **M** or **N** to counter. Use **S + N** up close to grab, then **M** to strike, aim and press **N** to throw, or use **S + N** again for a downward throw. A damaging impact breaks the victim’s line, glide or rooftop pull-up. A fully absorbed hit preserves movement. Consecutive hits share one stun deadline.
 
 The HUD shows the current sequence, follow-ups and remaining time. All 36 entries for each fighter are available immediately, including openers, contextual branches, counters and finishes. In a battle, use Strike and Technique to cycle surviving fighters while spectating.
 
@@ -84,7 +84,7 @@ Use Node.js 24 and run `npm ci`. Start the WebSocket server with `npm start`, th
 
 ## Hosting and data
 
-Rendering is capped at 60 FPS. Physics runs at 30 ticks per second. Client and server use protocol 8. A version mismatch prevents joining until the matching build is available. GitHub Actions checks and publishes the static client on main. Render runs the authoritative Node server with a 30 Hz simulation and 10 Hz snapshot stream. Button presses and releases go out on the next simulation step. Continuous steering updates at 10 Hz. Faraway and idle actors send fewer updates. The server defaults to two concurrent rooms, stores live matches in memory and exposes `/health`, `/play` and `/leaders`. Restarting the server ends active rooms. A sleeping instance can take time to accept the first connection.
+Rendering is capped at 60 FPS. Physics runs at 30 ticks per second. Client and server use protocol 9. A version mismatch prevents joining until the matching build is available. GitHub Actions checks and publishes the static client on main. Render runs the authoritative Node server with a 30 Hz simulation and 10 Hz snapshot stream. Button presses and releases go out on the next simulation step. Continuous steering updates at 10 Hz. Faraway and idle actors send fewer updates. The server defaults to two concurrent rooms, stores live matches in memory and exposes `/health`, `/play` and `/leaders`. Restarting the server ends active rooms. A sleeping instance can take time to accept the first connection.
 
 Set `DATABASE_URL` only on the server for optional Neon scoring. Match results use a single write and the leaderboard caches reads for two minutes. The leaderboard shows callsigns and match totals. Local games and forfeits do not post scores. The optional server variables `ORIGINS`, `MAX_ROOMS` and `PORT` control access and capacity. Use `VITE_ARENA` to point the client at a different HTTP service.
 

@@ -58,14 +58,7 @@ for (let route = 0; route < routes; route++) {
   for (let tick = 0; tick < ticksPerRoute; tick++) {
     if (tick % 50 === 0) yaw += random() - 0.5
     if (tick % 8 === 0) mask = commands[Math.floor(random() * commands.length)]
-    if (p.wall)
-      mask =
-        key.W |
-        (p.ledge
-          ? p.held & key.Shift
-            ? 0
-            : key.Shift
-          : key.Climb | key.Sprint)
+    if (p.wall) mask = key.W | key.Climb | key.Sprint
     const before = p.y
     if (tick % 90 === 45 && !p.ledge && !p.zipPending && !p.wall) {
       const hold = (route + tick) % 3 === 0

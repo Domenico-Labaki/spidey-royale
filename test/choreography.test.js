@@ -89,7 +89,7 @@ test('planted feet stay on the floor during grounded punches, even for different
   }
 })
 
-test('both hands reach the held ledge and the lead arm follows a locked line', () => {
+test('both hands reach the roof edge and the lead arm follows a locked line', () => {
   for (const k of heroes.keys()) {
     const { animate, bones } = harness(k)
     const ledge = { x: 0, y: 1.09, z: 0.26 }
@@ -225,6 +225,33 @@ test('a zip plants both feet, extends the firing hand, reels in and opens into f
   }
 })
 
+test('loaded lines lower the hips and draw both wrists in as the rider settles', () => {
+  for (const k of [0, 1, 2]) {
+    const { animate, bones } = harness(k)
+    const p = {
+      ...ready,
+      k,
+      ground: false,
+      braking: true,
+      rope: { x: -18, y: 11, z: 2, age: 0 },
+      brace: { x: 21, y: 9, z: 4 },
+    }
+    const reach = (side) =>
+      point(bones['hand_' + side]).distanceTo(point(bones['upperarm_' + side]))
+    animate(p, 0)
+    const extended = [reach('l'), reach('r')]
+    const hips = point(bones.pelvis).y
+    for (let f = 1; f <= 48; f++) {
+      p.rope.age = f / 60
+      animate(p, f / 60)
+      if (f === 15) assert.ok(point(bones.pelvis).y < hips - 0.045)
+    }
+    assert.ok(
+      reach('l') < extended[0] - 0.035 && reach('r') < extended[1] - 0.035,
+    )
+    assert.ok(Math.abs(point(bones.pelvis).y - hips) < 0.02)
+  }
+})
 test('both brake strands cast and reel together with each hand pointing at its own hook', () => {
   const right = { x: -18, y: 11, z: 2 },
     left = { x: 21, y: 9, z: 4 }

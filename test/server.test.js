@@ -12,9 +12,10 @@ import {
   decode,
   movementHistory,
 } from '../src/wire.js'
+import { start as roof } from '../src/island.js'
 import { Arena, integrate } from '../src/sim.js'
 import { InputQueue } from '../server/inputs.js'
-import { zipDuration, zipCooldown } from '../src/motion.js'
+import { brakeDuration, zipDuration, zipCooldown } from '../src/motion.js'
 import { buttons, routes } from '../src/fighters.js'
 
 // Exercise the real host message handlers without opening ports, waiting for
@@ -1051,6 +1052,30 @@ test('compact flight snapshots reset idle combat clocks without dropping serial 
   assert.equal(q.damage + q.kills + q.place, 0)
 })
 
+test('a client receiving the catch frame predicts the automatic rooftop step without Shift', () => {
+  const users = [
+    { name: 'One', k: 0 },
+    { name: 'Two', k: 1 },
+  ]
+  const g = new Arena(users, 'royale', 421, false)
+  const client = new Arena(users, 'royale', 421, false)
+  const p = Object.assign(g.actors[0], {
+    z: roof.b + 0.43,
+    y: roof.h - 0.5,
+    ground: false,
+    vy: -3,
+  })
+  integrate(p, { mask: buttons.W, yaw: 0 })
+  assert.ok(p.ledge)
+  decode(encode(g, 0), client, 0)
+  const q = client.actors[0]
+  assert.ok(q.ledge)
+  for (const actor of [p, q]) {
+    integrate(actor, { mask: 0, yaw: 1.2 })
+    assert.ok(actor.ground && !actor.ledge && actor.y === roof.h)
+  }
+  assert.ok(Math.hypot(p.x - q.x, p.z - q.z) < 0.001)
+})
 test('two Space taps survive network batching and hold the same two points on both screens', () => {
   const { a, h, me, g } = privatePair()
   g.actors.length = 2
@@ -1063,7 +1088,7 @@ test('two Space taps survive network batching and hold the same two points on bo
   a.binary({ mask: 0, tap: Space | Brake, release: Space, yaw: 0 })
   let locked = 0,
     reeling = 0
-  for (let i = 0; i < 26; i++) {
+  for (let i = 0; i < brakeDuration + 8; i++) {
     h.tick()
     if (me.rope && me.brace) {
       locked++
@@ -1087,7 +1112,7 @@ test('two Space taps survive network batching and hold the same two points on bo
       }
     }
   }
-  assert.ok(locked >= 6)
+  assert.ok(locked >= brakeDuration - 10)
   assert.ok(reeling > 0)
   assert.ok(!me.rope && !me.brace && !me.braking)
 })

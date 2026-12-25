@@ -168,6 +168,10 @@ export function drawCable(
     ? 0
     : (reel ? 0.17 : draw ? 0.12 : 0) * sin(PI * fraction) +
       (zip ? 0.052 * smooth((zip - 0.6) / 0.4) : 0)
+  // The initial load sends a short transverse pulse along both strands.
+  // It dies away before the stop. The wrist and anchor never move off-line.
+  const age = motion ? cast.braceAge : 0
+  const shock = age > 0 && age < 0.58 ? sin((PI * age) / 0.58) : 0
   const kind = line.kind
   const profile = profiles[kind] || profiles[0]
   const taut = kind === 1
@@ -178,6 +182,11 @@ export function drawCable(
       u = f * f,
       bend = sin(PI * u)
     knot.copy(origin).addScaledVector(axis, fraction * u)
+    if (shock) {
+      const front = age * 2.55 - u
+      const wave = shock * bend * Math.exp(-7 * front * front)
+      knot.addScaledVector(dip, wave * 0.13 * sin(front * 15))
+    }
     if (kind === 2) {
       const distance = reach * u
       const phase = PI * (f * 6 - 2 * fraction) - pulse
@@ -217,7 +226,7 @@ export function drawCable(
     )
     const width =
       clamp(pixel * depth, 0.002, 0.037) *
-      ((taut ? 2.12 : zip || cast.brace ? 1.9 : 1.46) - 0.52 * u)
+      ((taut ? 2.12 : zip || cast.brace ? 1.9 : 1.46) + 0.48 * shock - 0.52 * u)
     for (let j = 0; j < profile.length; j++) {
       const d = width * profile[j]
       attr.setXYZ(

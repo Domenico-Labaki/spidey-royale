@@ -79,6 +79,11 @@ export function sound(kind) {
       tone(3100, 620, 0.15, 0.43, 'noise', 0.04)
       tone(220, 83, 0.32, 0.26, 'triangle', 0.09)
       break
+    case 'tension':
+      tone(430, 1650, 0.54, 0.47, 'noise')
+      tone(92, 49, 0.43, 0.28, 'triangle')
+      tone(1200, 430, 0.36, 0.28, 'noise', 0.17)
+      break
     case 'swing':
       tone(2300, 610, 0.22, 0.61, 'noise')
       tone(990, 225, 0.09, 0.15)

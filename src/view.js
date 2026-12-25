@@ -369,12 +369,12 @@ export function view(canvas, overlay) {
       m.group.visible = true
       // Keep a two-hand pivot until the hips pass the roof. This short
       // visual transition never delays an attack or changes a landing.
-      if (m.edge && a.ground && !snap) {
+      if (m.edge && a.ground && a.y === m.edge.y && !snap) {
         m.vault = { edge: m.edge, start: t, from: m.p.clone(), phase: 0 }
       }
       m.edge = a.ledge
       if (m.vault) {
-        const f = (m.vault.phase = clamp((t - m.vault.start) / 0.22, 0, 1))
+        const f = (m.vault.phase = clamp((t - m.vault.start) / 0.18, 0, 1))
         if (
           f >= 1 ||
           snap ||
@@ -382,7 +382,7 @@ export function view(canvas, overlay) {
           a.action ||
           a.stun ||
           a.grippedBy >= 0 ||
-          hypot(a.vx, a.vz) > 3
+          hypot(a.vx, a.vz) > 14
         )
           m.vault = null
       }

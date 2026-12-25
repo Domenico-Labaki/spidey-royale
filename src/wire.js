@@ -4,8 +4,8 @@ import { buttons, moveByCode, routes } from './fighters.js'
 
 // Protocol and move catalog change together. Browser and server share these
 // codecs. Inputs are intent only, never a claimed position, hit or damage.
-// Client prediction and the server must use the same collision map.
-export const protocol = 8
+// Client prediction and the server must agree on brake timing and automatic roof catches.
+export const protocol = 9
 export const inputSize = 18
 export const newer = (a, b) => a !== b && ((a - b) & 65535) < 32768
 const angle = (v) => Math.atan2(Math.sin(v), Math.cos(v))

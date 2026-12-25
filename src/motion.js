@@ -26,7 +26,7 @@ export const liftTicks = 180
 export const waterline = -1.1
 export const zipDuration = 14,
   zipCooldown = 22,
-  brakeDuration = 18,
+  brakeDuration = 32,
   bombDuration = 15
 const styles = [
   {
@@ -227,43 +227,38 @@ function contact(p, dx, dz, dy, reach = radius) {
   return hit
 }
 
-function hang(p, c) {
-  // Only an exposed edge with room beneath it can be held.
+// Reserve one contact frame for the hands. A safe catch always carries the
+// rider over the lip on the next tick, including with all keys released.
+function roofStep(edge, yaw) {
+  const x = edge.x + sin(yaw) * 0.47,
+    z = edge.z - cos(yaw) * 0.47,
+    y = edge.y
+  if (floor(x, z) !== y || floor(x, z, radius) > y) return null
+  if (!clear(edge, { x, y: y + 0.06, z }, 0.06)) return null
+  return { x, y, z }
+}
+function catchRoof(p, c) {
   const x = c.x + c.nx * radius,
-    z = c.z + c.nz * radius
+    z = c.z + c.nz * radius,
+    edge = { x: c.x, y: c.h, z: c.z },
+    yaw = atan2(-c.nx, c.nz)
   if (
     floor(x, z, 0.12) > c.h - arm + 0.01 ||
-    floor(c.x - c.nx * 0.1, c.z - c.nz * 0.1) !== c.h
+    floor(c.x - c.nx * 0.1, c.z - c.nz * 0.1) !== c.h ||
+    !roofStep(edge, yaw)
   )
     return false
   detach(p)
-  p.ledge = { x: c.x, y: c.h, z: c.z }
+  p.ledge = edge
   p.x = x
   p.z = z
-  p.y = c.h - arm
+  // A shallow approach must not first drag the feet down to a full hang.
+  p.y = max(p.y, c.h - arm)
   p.vx = p.vy = p.vz = 0
-  p.yaw = atan2(-c.nx, c.nz)
+  p.yaw = yaw
   p.wall = true
   p.ground = p.preventGrab = p.swimming = false
   return true
-}
-function vault(p) {
-  const a = p.ledge,
-    facing = atan2(a.x - p.x, p.z - a.z),
-    x = a.x + sin(facing) * 0.47,
-    z = a.z - cos(facing) * 0.47
-  if (
-    floor(x, z) !== a.y ||
-    floor(x, z, 0.26) > a.y ||
-    !clear({ ...p, y: a.y }, { x, y: a.y + 0.06, z }, 0.06)
-  )
-    return
-  detach(p)
-  p.x = x
-  p.y = a.y
-  p.z = z
-  p.ground = true
-  p.wall = p.preventGrab = false
 }
 
 function climb(p, c, up, side, mask, style) {
@@ -290,7 +285,7 @@ function climb(p, c, up, side, mask, style) {
     p.x = tx
     p.z = tz
   } else p.vx = p.vz = 0
-  if (p.y + p.vy * step >= c.h - arm && up > 0 && hang(p, c)) return
+  if (p.y + p.vy * step >= c.h - arm && up > 0 && catchRoof(p, c)) return
   const support = floor(p.x, p.z)
   p.y = min(c.h - 0.05, p.y + p.vy * step)
   if (p.y <= support && (up < 0 || support > 0)) {
@@ -445,7 +440,7 @@ function move(p, dx, dz, mask, style, incomingY) {
     !p.rope &&
     !p.gliding
   )
-    hang(p, lip)
+    catchRoof(p, lip)
 }
 
 // A cast locks the surface and input heading at press time. A second
@@ -544,10 +539,7 @@ export function resumeTravel(p, { yaw, pitch = 0, mask }) {
   if (mask & key.Space) queueCast(p, mask, yaw, pitch, false)
 }
 function jump(p, style, dx, dz) {
-  if (p.ledge) {
-    vault(p)
-    return
-  }
+  if (p.ledge) return
   if (p.climbing || (p.wall && !p.ground)) {
     const c = contact(p, 0, 0, 0, 0.48)
     if (!c) return
@@ -660,7 +652,8 @@ function ride(p, style, dx, dz, forward, mask, speed) {
     p,
     sin(p.yaw) * cruise,
     -cos(p.yaw) * cruise,
-    (braking ? style.brake * 2.4 : 21) * step,
+    (braking ? style.brake * 1.24 + max(0, hypot(p.vx, p.vz) - 15) * 1.8 : 21) *
+      step,
   )
   const lift = p.lift > 0 && !p.diving && (braking || (boost && p.y < 120))
   if (lift) --p.lift
@@ -691,8 +684,13 @@ function swing(p, style, dx, dz, forward, mask, speed) {
     const left = lineGuide(p, p.brace)
     const leftSlope = (left.y - p.y) / max(0.1, span(p, left))
     const support = clamp(leftSlope + y / max(0.1, dist), 0, 1)
-    approach(p, 0, 0, step * (52 + style.brake))
-    p.vy = near(p.vy, 0, step * (65 + support * 65))
+    // Feed line for a moment, then progressively load both reels. Keep
+    // authority on the simulation clock, including on a held second tap.
+    const load = min(1, rope.age / 0.36)
+    const tension = 19 + style.brake * 0.28 + 22 * load
+    approach(p, 0, 0, step * tension)
+    // The opposing lines carry the rider's weight while descent slows.
+    p.vy = near(p.vy, 0, step * (31 + 20 * support + 0.74 * Math.abs(p.vy)))
     rope.len = span(p, rope)
     return
   }
@@ -784,16 +782,23 @@ export function integrate(p, input = {}) {
   if (canAct)
     travel(p, mask, tap, release, yaw, input.pitch || 0, style, dx, dz)
   const casting = p.travelTicks || p.castQueued
-  // Arrest a dive as soon as a valid surface is selected, including during
-  // retrieval. No positive velocity or rope tension until connection.
-  if (casting && p.vy < 0) p.vy = max(p.vy, -0.8)
+  // Keep the dive catch on single casts. A brake bleeds off descent
+  // through the windup so a vertical dive also has a visible stopping arc.
+  if (casting && p.vy < -0.8)
+    p.vy = p.braking ? near(p.vy, -0.8, (gravity + 58) * step) : -0.8
   if (p.ledge) {
-    if (dx * sin(p.yaw) - dz * cos(p.yaw) < -0.5) {
-      const out = p.yaw
-      detach(p)
-      p.vx = -sin(out) * 2
-      p.vz = cos(out) * 2
-    } else return
+    // A combat turn between catch and step must not redirect the landing.
+    const facing = atan2(p.ledge.x - p.x, p.z - p.ledge.z)
+    const landing = roofStep(p.ledge, facing)
+    detach(p)
+    if (landing) {
+      p.x = landing.x
+      p.z = landing.z
+      p.y = landing.y
+      p.ground = true
+      p.wall = p.preventGrab = false
+      return
+    }
   }
   if (
     (active & key.Climb || p.preventGrab) &&
@@ -823,7 +828,11 @@ export function integrate(p, input = {}) {
     !p.ground &&
     (!p.gliding || p.diving || !!(tap & key.Ctrl))
   const incomingY = p.vy
-  if (!p.gliding && ((!p.ground && !p.swimming) || p.vy > 0)) {
+  if (
+    !p.gliding &&
+    !(p.braking && p.rope) &&
+    ((!p.ground && !p.swimming) || p.vy > 0)
+  ) {
     p.vy = max(
       -60,
       p.vy -

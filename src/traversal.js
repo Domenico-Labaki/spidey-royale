@@ -64,6 +64,16 @@ export function sampleCast(p, frame = {}, time = 0) {
     if (frame.anchor) frame.anchor = lineGuide(p, frame.anchor)
     if (frame.brace) frame.brace = lineGuide(p, frame.brace)
   }
+  // A brake loads after attachment. Keep its phase independent of
+  // the remaining tap timer, which becomes zero on a sustained hold.
+  if (p.braking && (p.rope || p.gliding)) {
+    if (frame.bracedAt == null || time < frame.bracedAt)
+      frame.bracedAt = time - (p.rope?.age || 0)
+    frame.braceAge = Math.max(p.rope?.age || 0, time - frame.bracedAt)
+  } else {
+    frame.bracedAt = null
+    frame.braceAge = 0
+  }
   // In rig space +X is the fighter's left. The ordinary line is left
   // handed. A second shot uses the opposite socket for each side of the V.
   frame.side =
@@ -176,6 +186,12 @@ export function traversal(k, body, bones, sides, baseHeight) {
     const open = flight ? smooth((0.52 - zip) / 0.52) : 0
     const strain = flight ? sin(PI * drive) : 0
     const brace = !!p.braking
+    // Extend both arms, sit back under load, then draw the elbows in.
+    // The small counter-rotation of the shoulders continues during a hold.
+    const tension = cast.braceAge || 0
+    const weight = brace ? smooth(tension / 0.21) : 0
+    const pull = weight * (1 - smooth((tension - 0.28) / 0.43))
+    const exertion = weight * sin(tension * 12) * (0.45 + 0.55 * pull)
     const spread = !!cast.brace
     const blast =
       gesture && k === 3 && p.bombTicks ? smooth(p.bombTicks / bombDuration) : 0
@@ -224,7 +240,7 @@ export function traversal(k, body, bones, sides, baseHeight) {
     // Flight banks the entire support plane. The feet and deck share
     // this transform, even as the spine counters the turn.
     body.rotation.set(
-      riding ? (brace ? -0.29 : 0.11 * drop - 0.16 * lift) : 0,
+      riding ? (brace ? -0.19 - 0.24 * pull : 0.11 * drop - 0.16 * lift) : 0,
       0,
       riding ? bank * 0.44 : 0,
       'ZXY',
@@ -263,26 +279,34 @@ export function traversal(k, body, bones, sides, baseHeight) {
       hipOffset = 0.051 * strideWave
       eyes = -0.31
     } else if (riding) {
-      h = 0.819 - 0.061 * abs(bank) - 0.075 * (brace ? 1 : 0)
-      hipTilt = brace ? -0.12 : 0.11
-      leanX = brace ? 0.024 : 0.22
+      h = 0.819 - 0.061 * abs(bank) - 0.074 * weight - 0.09 * pull
+      hipTilt = brace ? -0.08 - 0.15 * pull : 0.11
+      leanX = brace ? 0.08 + 0.11 * pull + 0.03 * exertion : 0.22
       side = -bank * 0.32
       twist = -0.43
       hipForward = brace ? -0.1 : 0.02
     } else if (swing) {
       const slope = Math.atan2(vy, max(3, running))
       h = 1.04 - 0.065 * pump
-      hipTilt = brace ? -0.33 - 0.34 * pump : -0.16 - 0.16 * pump - slope * 0.47
+      hipTilt = -0.16 - 0.16 * pump - slope * 0.47
       leanX = heavy ? 0.24 : cat ? 0.11 : 0.16
       eyes = -0.19
-      twist = brace ? -0.03 : 0.13 + 0.17 * pump
-      side = brace ? 0 : 0.12 + across * 0.17
-      if (!brace && cat) {
+      twist = 0.13 + 0.17 * pump
+      side = 0.12 + across * 0.17
+      if (brace) {
+        h = (p.ground ? 0.86 : 1.01) - 0.14 * pull + 0.023 * exertion
+        hipForward = -0.055 - 0.11 * pull
+        hipTilt = -0.29 - 0.34 * pull - 0.07 * pump
+        leanX = 0.16 + 0.15 * weight - 0.09 * pull + 0.047 * exertion
+        eyes = -0.075 + 0.19 * pull
+        twist = 0.056 * exertion
+        side = -0.041 * exertion
+      } else if (cat) {
         hipTilt -= 0.43 * winch + 0.14 * lift
         twist -= 0.69 * winch + 0.31 * lift
         side -= 0.41 * winch
         leanX += 0.42 * winch
-      } else if (!brace && heavy) {
+      } else if (heavy) {
         h -= 0.09 + 0.11 * heave
         hipTilt += 0.26 - 0.43 * heave
         twist += 0.39 * heave
@@ -542,8 +566,19 @@ export function traversal(k, body, bones, sides, baseHeight) {
           curl = 0.33 + 0.45 * heave
         }
         if (brace) {
-          ankle.set(s * (width + 0.13), 0.39 + 0.16 * pump, 0.39 + 0.28 * pump)
-          knee = s * 0.66
+          const lead = s === (cat ? -1 : 1)
+          if (p.ground) {
+            ankle.set(s * (width + 0.11), 0.083, s * 0.23)
+            toe = 0
+          } else {
+            ankle.set(
+              s * (width + 0.12 + 0.07 * pull),
+              (lead ? 0.4 : 0.26) + (lead ? 0.22 : 0.1) * pull,
+              (lead ? 0.42 : 0.16) + 0.25 * pull + 0.09 * pump,
+            )
+            toe = 0.24 - 0.28 * pull
+          }
+          knee = s * (0.58 + 0.42 * weight)
         }
         curl = 0.14
       } else if (air) {
@@ -709,7 +744,7 @@ export function traversal(k, body, bones, sides, baseHeight) {
           .normalize()
           .multiplyScalar(
             brace
-              ? 0.47 + 0.11 * pump
+              ? 0.59 - 0.113 * weight + 0.055 * pull + 0.014 * exertion
               : heavy
                 ? 0.56 - 0.12 * heave
                 : 0.595 - 0.22 * winch,

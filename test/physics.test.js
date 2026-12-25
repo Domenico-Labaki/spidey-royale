@@ -340,25 +340,29 @@ test('a tap in empty air can zip but repeated zips cannot gain altitude', () => 
   assert.equal(p.casts, 6)
   assert.ok(p.y < 310)
 })
-test('intentional edge capture locks hands to the lip, then vault, drop or ignore', () => {
-  const falling = () => {
-    const p = solo()
-    Object.assign(p, {
+test('steering into a reachable lip goes straight onto the roof without a jump input', () => {
+  const falling = (k = 0) =>
+    Object.assign(solo(k), {
       z: start.b + 0.43,
       ground: false,
       y: start.h - 0.32,
       vy: -4,
     })
-    return p
+  for (let k = 0; k < 4; k++) {
+    for (const mask of [0, buttons.W]) {
+      const p = falling(k)
+      integrate(p, { mask: buttons.W, yaw: 0 })
+      assert.ok(p.ledge && p.wall && !p.climbing)
+      assert.ok(
+        p.y > start.h - 0.6,
+        'a shallow catch does not drop back to a full hang',
+      )
+      integrate(p, { mask, yaw: 0.25 })
+      assert.ok(p.ground && !p.wall && !p.ledge && p.y === start.h)
+      assert.ok(p.z < start.b && p.vy === 0 && !p.jumpTicks)
+      assert.equal(floor(p.x, p.z), start.h)
+    }
   }
-  const p = falling()
-  integrate(p, { mask: buttons.W, yaw: 0 })
-  assert.ok(p.ledge && p.wall && !p.climbing)
-  const spot = coord(p)
-  for (let i = 0; i < 10; i++) integrate(p, { mask: 0, yaw: i * 0.42 })
-  assert.deepEqual(coord(p), spot)
-  integrate(p, { mask: 0, yaw: 0.25, tap: buttons.Shift })
-  assert.ok(p.ground && !p.wall && !p.ledge && p.y === start.h)
   for (const mask of [0, buttons.A, buttons.S]) {
     const q = falling()
     integrate(q, { mask, yaw: 0 })
@@ -368,19 +372,55 @@ test('intentional edge capture locks hands to the lip, then vault, drop or ignor
   integrate(q, { mask: buttons.W, yaw: 0 })
   integrate(q, { mask: buttons.S | buttons.Space, yaw: 0 })
   integrate(q, { mask: buttons.W, yaw: 0 })
-  assert.ok(!q.ledge && !q.climbing)
+  assert.ok(!q.ledge && !q.climbing && !q.ground)
 })
-test('manual wall sprint ends on a ledge and requires a vault', () => {
-  const p = solo()
-  Object.assign(p, { z: start.b + 0.3, ground: false, y: start.h - 3 })
-  integrate(p, { mask: climb | buttons.Sprint, yaw: 0 })
-  assert.ok(p.wallRun && p.climbing)
-  for (let n = 0; n < 14; n++)
-    integrate(p, { mask: climb | buttons.Sprint, yaw: 0 })
-  assert.ok(p.ledge && !p.ground)
-  integrate(p, { mask: 0, tap: buttons.Shift, yaw: 0 })
-  assert.equal(p.y, start.h)
-  assert.ok(p.ground)
+test('climb and wall sprint carry all four fighters onto the roof while moving forward', () => {
+  for (let k = 0; k < 4; k++)
+    for (const mask of [climb, climb | buttons.Sprint]) {
+      const p = Object.assign(solo(k), {
+        z: start.b + 0.3,
+        ground: false,
+        y: start.h - 3,
+      })
+      integrate(p, { mask, yaw: 0 })
+      assert.ok(p.climbing)
+      assert.equal(p.wallRun, !!(mask & buttons.Sprint))
+      for (let n = 0; n < 20 && !p.ground; n++) integrate(p, { mask, yaw: 0 })
+      assert.ok(p.ground && !p.wall && !p.climbing && !p.ledge)
+      assert.equal(p.y, start.h)
+      const z = p.z
+      frames(p, mask, 4)
+      assert.ok(p.z < z && p.ground && p.y === start.h)
+    }
+})
+test('a blocked step across a thin parapet does not trap the fighter on its edge', () => {
+  const q = Object.assign(solo(), {
+    x: 4400,
+    z: 4100.35,
+    y: 39.5,
+    vy: -3,
+    ground: false,
+  })
+  const remove = mountRegion({
+    buildings: [
+      {
+        x: 4400,
+        z: 4099.9,
+        h: 40,
+        l: 4390,
+        t: 4099.8,
+        r: 4410,
+        b: 4100,
+        p: [4390, 4099.8, 4410, 4099.8, 4410, 4100, 4390, 4100],
+      },
+    ],
+  })
+  try {
+    frames(q, buttons.W, 8)
+    assert.ok(!q.ledge && !q.ground && q.y < 39 && q.z > 4100)
+  } finally {
+    remove()
+  }
 })
 test('fast oblique motion slides along a thin wall without climbing, tunneling or adding height', () => {
   const p = solo()
@@ -556,6 +596,54 @@ test('a head-on zip never tunnels through the wall or drops the active burst', (
   }
 })
 
+test('the twin brake and air brake carry momentum through the catch and stop without reversing', () => {
+  for (let k = 0; k < 4; k++) {
+    const p = solo(k)
+    frames(p, flight, 16)
+    frames(p, buttons.W)
+    integrate(p, {
+      mask: buttons.W,
+      tap: buttons.Space,
+      release: buttons.Space,
+      yaw: 0,
+    })
+    integrate(p, {
+      mask: buttons.Space,
+      tap: buttons.Space | buttons.Brake,
+      yaw: 0,
+    })
+    for (let n = 0; n < 8 && !p.rope && !p.gliding; n++)
+      frames(p, buttons.Space)
+    assert.ok(p.braking && (p.rope || p.gliding))
+    const startSpeed = Math.hypot(p.vx, p.vz)
+    assert.ok(startSpeed > 10)
+    const z = p.z
+    let velocity = startSpeed
+    for (let i = 1; i <= 26; i++) {
+      frames(p, buttons.Space)
+      const next = Math.hypot(p.vx, p.vz)
+      assert.ok(next <= velocity + 0.001 && p.vz <= 0)
+      if (i === 7) assert.ok(next > startSpeed * 0.3 && next < startSpeed * 0.8)
+      velocity = next
+    }
+    assert.ok(p.braking && velocity < 0.001 && z - p.z > 2)
+    frames(p, 0)
+    assert.ok(!p.braking && !p.gliding && !p.rope)
+  }
+})
+test('a falling brake cushions descent instead of erasing downward speed at the press', () => {
+  const p = Object.assign(solo(), { ground: false, y: start.h + 9, vy: -26 })
+  integrate(p, {
+    mask: buttons.Space,
+    tap: buttons.Space | buttons.Brake,
+    yaw: 0,
+  })
+  assert.ok(p.braking && p.vy < -20)
+  frames(p, buttons.Space, 22)
+  assert.ok(
+    p.rope && p.brace && p.braking && Math.abs(p.vy) < 0.001 && !p.ground,
+  )
+})
 test('two short taps give a finite balanced stop and retract both strands', () => {
   for (let k = 0; k < 4; k++) {
     const p = solo(k)

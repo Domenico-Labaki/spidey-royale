@@ -18,6 +18,7 @@ const inject = {
     return (
       s.replaceAll('requestAnimationFrame(loop)', 'void 0') +
       `
+  import {start as drillRoof} from './island.js'
   window.trial={
    start(k,opponent=-1){
     home();selectHero(k)
@@ -28,6 +29,10 @@ const inject = {
       Object.assign(b,{x:a.x,y:a.y,z:a.z-1.4,yaw:Math.PI})
     }
     play(g)
+   },
+   wallApproach(){
+     Object.assign(game.actors[0],{x:drillRoof.x, y:drillRoof.h-4, z:drillRoof.b+0.3, ground:false})
+     return drillRoof.h
    },
    storm(){
     const g=game
@@ -42,7 +47,7 @@ const inject = {
     yaw=view;pitch=tilt
     for(let f=0;f<2;f++)draw.game(g,0,yaw,pitch,g.t+f/60,1/60,g.actors[p.focus])
     hud(performance.now())
-    return {tick:g.tick,x:p.x,y:p.y,z:p.z,ground:p.ground,bomb:p.bombTicks,brake:p.braking,brace:p.brace,wall:p.wall,rope:!!p.rope,ledge:!!p.ledge,
+    return {tick:g.tick,speed:Math.hypot(p.vx,p.vz),x:p.x,y:p.y,z:p.z,ground:p.ground,bomb:p.bombTicks,brake:p.braking,brace:p.brace,wall:p.wall,rope:!!p.rope,ledge:!!p.ledge,
      windup:p.travelTicks, reel:p.retractTicks, queued:p.castQueued, zip:p.zipTicks, yaw:p.yaw, anchor:p.rope?.x, rise:p.vy, ride:p.gliding,combo:p.combo,contact:p.confirmed,action:p.action,lock:p.lock,targetHP:g.actors[1]?.hp}
    }
   }`
@@ -168,8 +173,31 @@ try {
       tap: i === 0 ? buttons.Space | buttons.Brake : 0,
     })
   assert.ok(phase.brace && phase.rope && phase.brake)
+  assert.ok(phase.speed > 4)
   await snap('Brake')
+  for (let i = 0; i < 16; i++)
+    phase = await step({ mask: 16, view: -0.18, tilt: -0.12 })
+  assert.ok(phase.brake && phase.speed < 0.01)
+  await snap('Balanced')
   await step({ release: 16 })
+  await start(0)
+  const roofHeight = await page.evaluate(() => window.trial.wallApproach())
+  for (let i = 0; i < 25; i++) {
+    phase = await step({
+      mask: buttons.W | buttons.Climb,
+      view: -0.66,
+      tilt: -0.14,
+    })
+    if (phase.ledge) break
+  }
+  assert.ok(phase.ledge)
+  await snap('Lip')
+  for (let i = 0; i < 9; i++) {
+    phase = await step({ mask: buttons.W, view: -0.66, tilt: -0.14 })
+    assert.ok(phase.ground && phase.y === roofHeight)
+    if (i === 3) await snap('Pullup')
+  }
+  await snap('On-Roof')
   await start(3)
   const flight = { view: -0.64, tilt: 0.17 }
   phase = await step({ ...flight, tap: 32, release: 32 })

@@ -278,8 +278,7 @@ export class Arena {
     if (d > (aim === owner ? 4 : 1.25)) mask |= key.W
     if (d > 14) mask |= key.Sprint
     if (p.wall || p.climbing) mask |= key.Climb | key.W
-    if (p.ledge || (p.ground && aim.y - p.y > 3 && phase % 36 === 0))
-      mask |= key.Shift
+    if (p.ground && aim.y - p.y > 3 && phase % 36 === 0) mask |= key.Shift
     if (!p.hench || owner) {
       // AI uses the same held input and wind-up as a player. Keep the
       // original line until the approach, then coast before the next cast.
